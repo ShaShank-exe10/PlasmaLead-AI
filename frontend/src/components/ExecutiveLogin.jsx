@@ -9,12 +9,13 @@ import {
   SignIn,
   WarningCircle,
   Lightning,
+  ArrowClockwise,
 } from '@phosphor-icons/react';
 import { api } from '../api/client';
 
-const DEMO_EXEC_EMAIL = 'executive@aetherisbiopharma.com';
+const IS_PRODUCTION = import.meta.env.PROD;
 
-export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
+export default function ExecutiveLogin({ backendOnline, demoLoginEnabled = false, onLoginSuccess, onRetryBackend }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -26,18 +27,21 @@ export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
     setLoading(true);
 
     try {
-      if (!backendOnline) {
-        throw new Error(
-          'Backend API is offline. Start the FastAPI server to authenticate executive credentials, or use Quick Demo Login in Local Preview.'
-        );
-      }
+      // Always attempt the API call — backend may have warmed up since the health check
       const res = await api.loginExecutive(loginEmail.trim(), loginPassword);
       onLoginSuccess(res);
     } catch (err) {
-      setError(
-        err?.message ||
-          'Invalid executive credentials. Access restricted to authorized executives.'
-      );
+      const isNetworkError = !err?.status;
+      if (isNetworkError) {
+        setError(
+          'Could not reach the API server. If this is a first visit, the backend may be warming up (Render cold start ~30s). Please wait a moment and try again.'
+        );
+      } else {
+        setError(
+          err?.message ||
+            'Invalid executive credentials. Access restricted to authorized executives.'
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -48,24 +52,16 @@ export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
     await performLogin(email, password);
   };
 
+  // Demo login: only shown when ENABLE_DEMO_LOGIN is true (backend signals via health)
+  // In production IS_PRODUCTION=true so we hide the client-side fallback path
   const handleQuickDemoLogin = async () => {
     setError('');
     setLoading(true);
     try {
-      if (backendOnline) {
-        const res = await api.demoLoginExecutive();
-        onLoginSuccess(res);
-      } else {
-        onLoginSuccess({
-          authenticated: true,
-          role: 'Executive',
-          email: DEMO_EXEC_EMAIL,
-          name: 'Aetheris Executive (Preview)',
-          token: null,
-        });
-      }
+      const res = await api.demoLoginExecutive();
+      onLoginSuccess(res);
     } catch (err) {
-      setError(err?.message || 'Demo login is unavailable in this environment.');
+      setError(err?.message || 'Demo login is disabled in this environment.');
     } finally {
       setLoading(false);
     }
@@ -137,6 +133,29 @@ export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-7 space-y-5">
+          {/* Cold-start notice: shown when backend hasn't responded yet */}
+          {!backendOnline && !error && (
+            <div className="flex items-start justify-between gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+              <div className="flex items-start gap-2.5">
+                <ArrowClockwise size={15} className="shrink-0 mt-0.5 text-amber-600 animate-spin" />
+                <span>
+                  Connecting to API server… If this is a first visit, the backend may be warming up
+                  (typically 10–30 s). You can still attempt sign-in — the request will succeed once
+                  the server is ready.
+                </span>
+              </div>
+              {onRetryBackend && (
+                <button
+                  type="button"
+                  onClick={onRetryBackend}
+                  className="shrink-0 text-[11px] font-semibold text-amber-800 underline hover:text-amber-950"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+
           {error && (
             <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
               <WarningCircle size={16} weight="fill" className="shrink-0 mt-0.5 text-rose-500" />
@@ -208,18 +227,21 @@ export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
             className="w-full flex items-center justify-center gap-2 px-5 py-2.5 bg-[#0F2942] hover:bg-[#1a3a5c] disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors shadow-sm"
           >
             <SignIn size={16} weight="bold" />
-            {loading ? 'Verifying...' : 'Sign In to Executive Dashboard'}
+            {loading ? 'Verifying…' : 'Sign In to Executive Dashboard'}
           </button>
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={handleQuickDemoLogin}
-            className="w-full flex items-center justify-center gap-2 px-5 py-2.5 bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-60 text-sky-700 text-xs font-semibold rounded-xl transition-colors"
-          >
-            <Lightning size={15} weight="duotone" />
-            Quick Demo Login (Executive)
-          </button>
+          {/* Quick Demo Login: only shown when demo login is enabled on the backend and not in production */}
+          {!IS_PRODUCTION && demoLoginEnabled && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleQuickDemoLogin}
+              className="w-full flex items-center justify-center gap-2 px-5 py-2.5 bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-60 text-sky-700 text-xs font-semibold rounded-xl transition-colors"
+            >
+              <Lightning size={15} weight="duotone" />
+              Quick Demo Login (Executive)
+            </button>
+          )}
 
           <p className="text-[11px] text-center text-slate-400">
             Role-restricted portal · Authorized Executive Accounts Only

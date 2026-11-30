@@ -27,4 +27,4 @@ services:
       - key: ENABLE_DEMO_LOGIN
         value: "false"
       - key: CORS_ORIGINS
-        sync: false
+        value: "https://plasma-lead-ai-eajs.vercel.app,https://plasmalead-ai.onrender.com"

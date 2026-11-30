@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api').replace(/\/+$/, '');
 
 let authToken = null;
 try {
@@ -13,14 +13,17 @@ export function setAuthToken(token) {
 }
 
 async function request(path, options = {}) {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const authHeader = authToken ? { Authorization: `Bearer ${authToken}` } : {};
-  const res = await fetch(`${API_BASE}${path}`, {
+  const hasBody = options.body !== undefined && options.body !== null;
+  const contentTypeHeader = hasBody ? { 'Content-Type': 'application/json' } : {};
+  const res = await fetch(`${API_BASE}${normalizedPath}`, {
+    ...options,
     headers: {
-      'Content-Type': 'application/json',
+      ...contentTypeHeader,
       ...authHeader,
       ...(options.headers || {}),
     },
-    ...options,
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) {

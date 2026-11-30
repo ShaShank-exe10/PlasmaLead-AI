@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ReactLenis } from 'lenis/react';
 import { AnimatePresence, motion } from 'motion/react';
 import { BellRinging, Check, SignOut } from '@phosphor-icons/react';
@@ -15,6 +15,9 @@ import AboutVision from './components/AboutVision';
 import ExecutiveLogin from './components/ExecutiveLogin';
 
 const EXEC_SESSION_KEY = 'pharmalead_exec_session';
+// Maximum number of automatic health-check retries on cold start
+const MAX_HEALTH_RETRIES = 5;
+const HEALTH_RETRY_DELAY_MS = 6000; // 6 s between retries → up to 30 s warm-up coverage
 
 export default function App() {
   const [mode, setMode] = useState('portal');
@@ -31,11 +34,15 @@ export default function App() {
   const [notifications, setNotifications] = useState([]);
   const [health, setHealth] = useState({ aiProvider: 'offline', backendOnline: false });
   const [prefillProduct, setPrefillProduct] = useState(null);
+  const healthRetryRef = useRef(0);
+  const healthTimerRef = useRef(null);
+  const loadBackendRef = useRef(null);
 
   const loadBackendData = useCallback(async () => {
     try {
       const h = await api.health();
       setHealth({ ...h, backendOnline: true });
+      healthRetryRef.current = 0; // reset retry counter on success
 
       if (executiveSession?.token) {
         setAuthToken(executiveSession.token);
@@ -60,11 +67,22 @@ export default function App() {
         return;
       }
       setHealth((prev) => ({ ...prev, backendOnline: false }));
+
+      // Retry on cold start: schedule up to MAX_HEALTH_RETRIES automatic retries
+      if (healthRetryRef.current < MAX_HEALTH_RETRIES) {
+        healthRetryRef.current += 1;
+        clearTimeout(healthTimerRef.current);
+        healthTimerRef.current = setTimeout(() => {
+          loadBackendRef.current?.();
+        }, HEALTH_RETRY_DELAY_MS);
+      }
     }
   }, [executiveSession?.token]);
 
   useEffect(() => {
+    loadBackendRef.current = loadBackendData;
     loadBackendData();
+    return () => clearTimeout(healthTimerRef.current);
   }, [loadBackendData]);
 
   const handleRequestQuote = (product) => {
@@ -158,7 +176,9 @@ export default function App() {
             >
               <ExecutiveLogin
                 backendOnline={health.backendOnline}
+                demoLoginEnabled={Boolean(health.enableDemoLogin)}
                 onLoginSuccess={handleExecutiveLogin}
+                onRetryBackend={loadBackendData}
               />
             </motion.div>
           ) : (
@@ -237,20 +257,7 @@ export default function App() {
                   <p className="text-xs text-slate-400">
                     No notifications yet. Approve a pending lead assignment below to trigger an idempotent rep alert.
                   </p>
-                ) : !executiveSession ? (
-            <motion.div
-              key="exec-login"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -12 }}
-              transition={{ duration: 0.3 }}
-            >
-              <ExecutiveLogin
-                backendOnline={health.backendOnline}
-                onLoginSuccess={handleExecutiveLogin}
-              />
-            </motion.div>
-          ) : (
+                ) : (
                   <div className="space-y-2">
                     {notifications.map((n) => (
                       <div

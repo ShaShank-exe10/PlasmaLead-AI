@@ -477,3 +477,23 @@ def test_stalled_notification_idempotency_and_structured_nba(client: TestClient,
     assert brief_l5["contactAllowed"] is False
     assert len(brief_l5["complianceRestrictions"]) >= 1
 
+
+def test_cors_origins_normalized_and_vercel_allowed(monkeypatch):
+    from app.config import get_settings
+
+    # Trailing slashes in CORS_ORIGINS must be stripped so Starlette CORSMiddleware matches browser Origin
+    monkeypatch.setenv(
+        "CORS_ORIGINS",
+        "https://plasma-lead-ai-eajs.vercel.app/, http://localhost:5173/",
+    )
+    settings = get_settings()
+    assert "https://plasma-lead-ai-eajs.vercel.app" in settings.cors_origins
+    assert "http://localhost:5173" in settings.cors_origins
+
+    # Empty CORS_ORIGINS falls back to safe explicit origins including production Vercel
+    monkeypatch.setenv("CORS_ORIGINS", "")
+    fallback_settings = get_settings()
+    assert "https://plasma-lead-ai-eajs.vercel.app" in fallback_settings.cors_origins
+    assert "*" not in fallback_settings.cors_origins
+
+

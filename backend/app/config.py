@@ -101,6 +101,7 @@ class Settings:
             "ollamaModel": self.ollama_model,
             "ollamaTimeoutSeconds": self.ollama_timeout_seconds,
             "stalledDaysThreshold": self.stalled_days_threshold,
+            "enableDemoLogin": self.enable_demo_login,
         }
 
 
@@ -168,8 +169,11 @@ def get_settings() -> Settings:
     executive_password = os.getenv("EXECUTIVE_PASSWORD", "Aetheris@2026")
     auth_secret = os.getenv("AUTH_SECRET", "").strip() or _EPHEMERAL_AUTH_SECRET
     enable_demo_login = os.getenv("ENABLE_DEMO_LOGIN", "false").strip().lower() in ("1", "true", "yes")
-    raw_cors = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-    cors_origins = tuple(o.strip() for o in raw_cors.split(",") if o.strip())
+    raw_cors = (
+        os.getenv("CORS_ORIGINS", "").strip()
+        or "http://localhost:5173,http://127.0.0.1:5173,https://plasma-lead-ai-eajs.vercel.app"
+    )
+    cors_origins = tuple(o.strip().rstrip("/") for o in raw_cors.split(",") if o.strip())
 
     return Settings(
         ai_provider=ai_provider,
