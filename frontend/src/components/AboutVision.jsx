@@ -15,6 +15,7 @@ import {
   Sparkle,
 } from '@phosphor-icons/react';
 import AnimatedCounter from './AnimatedCounter';
+import IndiaExpansionHeatmap from './IndiaExpansionHeatmap';
 
 /* ─── Animation Variants (match HeroSection & ProductCatalog) ─── */
 const containerVariants = {
@@ -134,8 +135,8 @@ export default function AboutVision() {
         {/* Parallax background */}
         <motion.div className="absolute inset-0 z-0" style={{ y: bgY, scale }}>
           <img
-            src="/images/hero-lab.jpg"
-            alt="Pharmaceutical research"
+            src="/images/about-hero.jpg"
+            alt="Aetheris Biopharma Research Campus"
             className="w-full h-full object-cover object-center"
             onError={(e) => {
               e.target.style.display = 'none';
@@ -383,6 +384,9 @@ export default function AboutVision() {
           </div>
         </motion.div>
       </section>
+
+      {/* ══════ INDIA EXPANSION HEATMAP ══════ */}
+      <IndiaExpansionHeatmap />
 
       {/* ══════ VISION PILLARS ══════ */}
       <section className="bg-white py-20">

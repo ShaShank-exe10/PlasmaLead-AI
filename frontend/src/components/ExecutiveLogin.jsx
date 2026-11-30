@@ -58,12 +58,49 @@ export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
   };
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center px-6 py-16 bg-[#f8fafc]">
+    <div className="relative overflow-hidden min-h-[calc(100vh-4rem)] flex items-center justify-center px-6 py-16 bg-[#0F2942]">
+      {/* Animated background photo with slow Ken Burns motion */}
+      <motion.img
+        src="/images/exec-login-bg.jpg"
+        alt=""
+        aria-hidden="true"
+        initial={{ scale: 1 }}
+        animate={{ scale: [1, 1.06, 1] }}
+        transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
+        onError={(e) => {
+          e.target.style.display = 'none';
+        }}
+        className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none z-0"
+      />
+
+      {/* Deep navy translucent overlay & dot-grid */}
+      <div className="absolute inset-0 bg-gradient-to-br from-[#0F2942]/80 via-[#0F2942]/65 to-[#0F2942]/85 z-0 pointer-events-none" />
+      <div
+        className="absolute inset-0 opacity-10 z-0 pointer-events-none"
+        style={{
+          backgroundImage:
+            'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.4) 1px, transparent 0)',
+          backgroundSize: '36px 36px',
+        }}
+      />
+
+      {/* Floating ambient light orbs */}
+      <motion.div
+        animate={{ x: [0, 30, 0], y: [0, -20, 0], opacity: [0.2, 0.35, 0.2] }}
+        transition={{ duration: 10, repeat: Infinity, ease: 'easeInOut' }}
+        className="absolute top-1/4 left-1/4 w-80 h-80 bg-sky-500/20 rounded-full blur-3xl pointer-events-none z-0"
+      />
+      <motion.div
+        animate={{ x: [0, -25, 0], y: [0, 25, 0], opacity: [0.15, 0.3, 0.15] }}
+        transition={{ duration: 12, repeat: Infinity, ease: 'easeInOut' }}
+        className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-cyan-400/15 rounded-full blur-3xl pointer-events-none z-0"
+      />
+
       <motion.div
         initial={{ opacity: 0, y: 18, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ type: 'spring', stiffness: 90, damping: 18 }}
-        className="w-full max-w-md bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden"
+        className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-md rounded-2xl border border-white/20 shadow-2xl overflow-hidden"
       >
         {/* Top Navy Header */}
         <div className="bg-[#0F2942] px-7 py-6 text-white relative overflow-hidden">
