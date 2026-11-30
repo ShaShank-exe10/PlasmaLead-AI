@@ -1,8 +1,9 @@
 import os
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
 from app.main import app
@@ -65,7 +66,7 @@ def test_gemini_extraction_success_and_fallbacks(client: TestClient, monkeypatch
     valid_json = (
         '{"orgName":"Manipal Hospitals","orgType":"Hospital","territory":"Bengaluru",'
         '"therapeuticArea":"Cardiology","productInterest":"CardioShield-AF",'
-        '"intent":"Demo Request","supportingText":{"orgName":"Manipal Hospitals"}}'
+        '"intent":"Demo Request","supportingEvidence":[{"field":"orgName","quote":"Manipal Hospitals"}]}'
     )
     with patch("app.ai_service._call_gemini_structured", return_value=valid_json):
         res = client.post("/api/ai/extract", json={"text": "Manipal Hospitals Bengaluru demo CardioShield-AF"})
@@ -157,3 +158,65 @@ def test_overdue_followup_and_stalled_detection(client: TestClient):
     assert l3["isOverdue"] is True
     assert l3["stalledReason"] is not None
     assert "overdue" in l3["stalledReason"].lower()
+
+
+def test_ollama_lead_brief_success_and_policy_preserved(client: TestClient, monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+    monkeypatch.setenv("OLLAMA_MODEL", "qwen2.5:1.5b")
+
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status.return_value = None
+    mock_resp.json.return_value = {
+        "message": {
+            "role": "assistant",
+            "content": "Medanta Heart Institute Mumbai is a high-priority cardiology hospital requesting a CardioShield-AF demo.",
+        }
+    }
+    mock_post = AsyncMock(return_value=mock_resp)
+
+    with patch("app.ai_service.httpx.AsyncClient.post", mock_post):
+        # l2 is approved with consent -> Local AI summary + permitted outreach
+        res = client.post("/api/leads/l2/brief")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["provider"] == "ollama"
+        assert "Medanta Heart Institute" in body["summary"]
+        assert body["contactAllowed"] is True
+        assert body["emailDraft"] is not None
+
+        # l5 is missing consent -> Local AI summary, but policy MUST still block outreach
+        res_blocked = client.post("/api/leads/l5/brief")
+        assert res_blocked.status_code == 200
+        blocked_body = res_blocked.json()
+        assert blocked_body["provider"] == "ollama"
+        assert blocked_body["contactAllowed"] is False
+        assert blocked_body["emailDraft"] is None
+        assert "consent" in blocked_body["policyReason"].lower()
+
+
+def test_ollama_unavailable_and_invalid_output_fallbacks(client: TestClient, monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "ollama")
+
+    # 1. Unavailable Ollama (ConnectError) -> falls back cleanly to offline
+    with patch(
+        "app.ai_service.httpx.AsyncClient.post",
+        AsyncMock(side_effect=httpx.ConnectError("Connection refused")),
+    ):
+        res = client.post("/api/leads/l2/brief")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["provider"] == "offline"
+        assert "unavailable" in (body["fallbackReason"] or "").lower()
+
+    # 2. Invalid/empty Ollama output -> falls back cleanly to offline
+    bad_resp = MagicMock()
+    bad_resp.raise_for_status.return_value = None
+    bad_resp.json.return_value = {"message": {"content": ""}}
+    with patch("app.ai_service.httpx.AsyncClient.post", AsyncMock(return_value=bad_resp)):
+        res2 = client.post("/api/leads/l2/brief")
+        assert res2.status_code == 200
+        body2 = res2.json()
+        assert body2["provider"] == "offline"
+        assert "empty or invalid" in (body2["fallbackReason"] or "").lower()
+

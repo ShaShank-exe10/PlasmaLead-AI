@@ -76,7 +76,7 @@ class LeadBriefResponse(BaseModel):
     allowedChannels: List[str]
     allowedInternalActions: List[str]
     policyReason: str
-    provider: Literal["gemini", "offline"]
+    provider: Literal["gemini", "ollama", "offline"]
     fallbackReason: Optional[str] = None
 
 

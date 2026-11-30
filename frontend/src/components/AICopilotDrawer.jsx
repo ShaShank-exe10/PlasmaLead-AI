@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   X,
@@ -59,6 +59,19 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
 
   const rep = reps.find((r) => r.id === lead?.assignedRepId);
 
+  const generateBrief = useCallback(async (leadId) => {
+    setLoadingBrief(true);
+    setInteractionErr('');
+    try {
+      const res = await api.getLeadBrief(leadId);
+      setBrief(res);
+    } catch {
+      setBrief(null);
+    } finally {
+      setLoadingBrief(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!lead) {
       setBrief(null);
@@ -67,25 +80,10 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
       setInteractionErr('');
       return;
     }
-    let active = true;
-    setLoadingBrief(true);
     setInteractionMsg('');
     setInteractionErr('');
-    api
-      .getLeadBrief(lead.id)
-      .then((res) => {
-        if (active) setBrief(res);
-      })
-      .catch(() => {
-        if (active) setBrief(null);
-      })
-      .finally(() => {
-        if (active) setLoadingBrief(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [lead]);
+    generateBrief(lead.id);
+  }, [lead, generateBrief]);
 
   const handleCopy = () => {
     if (!brief?.emailDraft) return;
@@ -190,12 +188,18 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
                       {brief && (
                         <span
                           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                            brief.provider === 'gemini'
+                            brief.provider === 'ollama'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : brief.provider === 'gemini'
                               ? 'bg-indigo-100 text-indigo-700'
                               : 'bg-slate-200 text-slate-700'
                           }`}
                         >
-                          {brief.provider === 'gemini' ? 'Gemini' : 'Offline'}
+                          {brief.provider === 'ollama'
+                            ? 'Local AI'
+                            : brief.provider === 'gemini'
+                            ? 'Gemini'
+                            : 'Offline fallback'}
                         </span>
                       )}
                     </div>
@@ -249,11 +253,22 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
 
               {/* Lead Summary & Supporting Facts */}
               <div>
-                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">
-                  Lead Brief
-                </h4>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest">
+                    Lead Brief
+                  </h4>
+                  <button
+                    type="button"
+                    disabled={loadingBrief}
+                    onClick={() => generateBrief(lead.id)}
+                    className="px-3 py-1 bg-[#0F2942] hover:bg-sky-600 disabled:opacity-50 text-white text-[11px] font-semibold rounded-lg transition-colors flex items-center gap-1"
+                  >
+                    <Robot size={12} />
+                    {loadingBrief ? 'Generating...' : 'Generate Lead Brief'}
+                  </button>
+                </div>
                 {loadingBrief ? (
-                  <p className="text-xs text-slate-400">Generating brief...</p>
+                  <p className="text-xs text-slate-400">Generating lead brief...</p>
                 ) : brief ? (
                   <div className="bg-slate-50 rounded-xl p-4 space-y-2">
                     <p className="text-sm text-slate-800 font-medium">{brief.summary}</p>

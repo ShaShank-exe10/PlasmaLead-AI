@@ -13,6 +13,8 @@ if (ROOT_DIR / ".env").exists():
     load_dotenv(ROOT_DIR / ".env", override=False)
 
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+DEFAULT_OLLAMA_MODEL = "qwen2.5:1.5b"
 
 
 @dataclass(frozen=True)
@@ -21,6 +23,9 @@ class Settings:
     gemini_api_key: str
     gemini_model: str
     gemini_timeout_seconds: int
+    ollama_base_url: str
+    ollama_model: str
+    ollama_timeout_seconds: int
     database_path: str
     stalled_days_threshold: int
 
@@ -28,21 +33,34 @@ class Settings:
     def gemini_enabled(self) -> bool:
         return self.ai_provider == "gemini" and bool(self.gemini_api_key)
 
+    @property
+    def ollama_enabled(self) -> bool:
+        return self.ai_provider == "ollama"
+
     def to_public_dict(self) -> dict:
         """Return safe configuration metadata without ever exposing credentials."""
+        active_provider = (
+            "gemini"
+            if self.gemini_enabled
+            else "ollama"
+            if self.ollama_enabled
+            else "offline"
+        )
         return {
-            "aiProvider": "gemini" if self.gemini_enabled else "offline",
+            "aiProvider": active_provider,
             "configuredProvider": self.ai_provider,
             "geminiConfigured": bool(self.gemini_api_key),
             "geminiModel": self.gemini_model,
             "geminiTimeoutSeconds": self.gemini_timeout_seconds,
+            "ollamaModel": self.ollama_model,
+            "ollamaTimeoutSeconds": self.ollama_timeout_seconds,
             "stalledDaysThreshold": self.stalled_days_threshold,
         }
 
 
 def get_settings() -> Settings:
     raw_provider = os.getenv("AI_PROVIDER", "offline").strip().lower()
-    ai_provider = raw_provider if raw_provider in ("offline", "gemini") else "offline"
+    ai_provider = raw_provider if raw_provider in ("offline", "gemini", "ollama") else "offline"
 
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     model = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
@@ -52,6 +70,17 @@ def get_settings() -> Settings:
     except ValueError:
         timeout = 15
     timeout = max(1, min(timeout, 60))
+
+    ollama_url = (
+        os.getenv("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL).strip().rstrip("/")
+        or DEFAULT_OLLAMA_BASE_URL
+    )
+    ollama_model = os.getenv("OLLAMA_MODEL", "").strip() or DEFAULT_OLLAMA_MODEL
+    try:
+        ollama_timeout = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "15") or 15)
+    except ValueError:
+        ollama_timeout = 15
+    ollama_timeout = max(1, min(ollama_timeout, 120))
 
     try:
         stalled_days = int(os.getenv("STALLED_DAYS_THRESHOLD", "7") or 7)
@@ -66,6 +95,9 @@ def get_settings() -> Settings:
         gemini_api_key=api_key,
         gemini_model=model,
         gemini_timeout_seconds=timeout,
+        ollama_base_url=ollama_url,
+        ollama_model=ollama_model,
+        ollama_timeout_seconds=ollama_timeout,
         database_path=db_path,
         stalled_days_threshold=stalled_days,
     )

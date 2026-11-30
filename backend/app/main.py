@@ -364,7 +364,7 @@ def ai_extract_lead(
 
 
 @app.post("/api/leads/{lead_id}/brief", response_model=LeadBriefResponse)
-def ai_lead_brief(
+async def ai_lead_brief(
     lead_id: str,
     conn=Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -380,7 +380,7 @@ def ai_lead_brief(
             "SELECT name FROM sales_reps WHERE id = ?", (lead["assignedRepId"],)
         ).fetchone()
     policy = evaluate_outreach_policy(lead)
-    return generate_lead_brief(lead, rep["name"] if rep else None, policy, settings)
+    return await generate_lead_brief(lead, rep["name"] if rep else None, policy, settings)
 
 
 @app.post("/api/leads/{lead_id}/interactions", status_code=201)

@@ -111,12 +111,19 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <span
                     className={`text-xs font-semibold px-3 py-1.5 rounded-full border ${
-                      health.aiProvider === 'gemini'
+                      health.aiProvider === 'ollama'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : health.aiProvider === 'gemini'
                         ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                         : 'bg-slate-100 text-slate-700 border-slate-200'
                     }`}
                   >
-                    AI: {health.aiProvider === 'gemini' ? 'Gemini' : 'Offline Mode'}
+                    AI:{' '}
+                    {health.aiProvider === 'ollama'
+                      ? 'Local AI'
+                      : health.aiProvider === 'gemini'
+                      ? 'Gemini'
+                      : 'Offline Mode'}
                   </span>
                   <div className="flex items-center gap-2 text-xs text-emerald-600 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
                     <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse" />

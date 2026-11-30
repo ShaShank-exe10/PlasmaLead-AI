@@ -23,11 +23,26 @@ AI_PROVIDER=offline
 GEMINI_API_KEY=
 GEMINI_MODEL=
 GEMINI_TIMEOUT_SECONDS=15
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=qwen2.5:1.5b
+OLLAMA_TIMEOUT_SECONDS=15
 DATABASE_PATH=backend/pharmalead.db
 STALLED_DAYS_THRESHOLD=7
 ```
 
-- **Offline mode** works out of the box with zero API keys.
+- **Offline mode** works out of the box with zero API keys or local models.
+- **Optional Local AI (Ollama):** Install [Ollama](https://ollama.com/), pull the model, and set `AI_PROVIDER=ollama` in `backend/.env`:
+  ```powershell
+  ollama pull qwen2.5:1.5b
+  ```
+  Then in `backend/.env`:
+  ```env
+  AI_PROVIDER=ollama
+  OLLAMA_BASE_URL=http://127.0.0.1:11434
+  OLLAMA_MODEL=qwen2.5:1.5b
+  OLLAMA_TIMEOUT_SECONDS=15
+  ```
+  *(If Ollama is stopped or unreachable, the backend automatically falls back to the offline brief.)*
 - **Optional Gemini mode:** Set `AI_PROVIDER=gemini`, provide a server-side `GEMINI_API_KEY`, and optionally set `GEMINI_MODEL` (defaults to `gemini-2.5-flash`).
 
 ### 2. Backend Setup (FastAPI + SQLite)
