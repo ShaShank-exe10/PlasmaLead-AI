@@ -173,7 +173,10 @@ def get_settings() -> Settings:
         os.getenv("CORS_ORIGINS", "").strip()
         or "http://localhost:5173,http://127.0.0.1:5173,https://plasma-lead-ai-eajs.vercel.app"
     )
-    cors_origins = tuple(o.strip().rstrip("/") for o in raw_cors.split(",") if o.strip())
+    parsed_origins = [o.strip().rstrip("/") for o in raw_cors.split(",") if o.strip()]
+    if "https://plasma-lead-ai-eajs.vercel.app" not in parsed_origins:
+        parsed_origins.append("https://plasma-lead-ai-eajs.vercel.app")
+    cors_origins = tuple(dict.fromkeys(parsed_origins))
 
     return Settings(
         ai_provider=ai_provider,
