@@ -1,0 +1,98 @@
+import {
+  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
+  FunnelChart, Funnel, LabelList, Cell
+} from 'recharts';
+import { SALES_REPS, TERRITORY_DATA, FUNNEL_DATA } from '../data/sampleData';
+
+const FUNNEL_COLORS = ['#0F2942','#1a3a5c','#1e4976','#0ea5e9','#38bdf8'];
+
+const CustomTooltip = ({ active, payload, label }) => {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="bg-white border border-slate-100 shadow-lg rounded-xl px-4 py-3 text-sm">
+      <p className="font-semibold text-slate-800 mb-1">{label}</p>
+      {payload.map((p, i) => (
+        <p key={i} style={{ color: p.color || p.fill }} className="text-xs">
+          {p.name}: <strong>{p.value}</strong>
+        </p>
+      ))}
+    </div>
+  );
+};
+
+export default function AnalyticsSection({ leads }) {
+  // Rep workload from live leads
+  const repWorkload = SALES_REPS.map(r => ({
+    name: r.name.split(' ')[0],
+    leads: leads.filter(l => l.assignedRepId === r.id).length,
+    capacity: 10,
+  }));
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
+      {/* Territory Performance */}
+      <div className="lg:col-span-1 bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
+        <h3 className="font-bold text-slate-800 text-sm mb-1">Territory Performance</h3>
+        <p className="text-slate-400 text-xs mb-4">Leads & Conversion by Region</p>
+        <ResponsiveContainer width="100%" height={200}>
+          <BarChart data={TERRITORY_DATA} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
+            <XAxis dataKey="territory" tick={{ fontSize: 10 }} tickLine={false} axisLine={false}
+              tickFormatter={v => v.split(' ')[0]} />
+            <YAxis tick={{ fontSize: 10 }} tickLine={false} axisLine={false} />
+            <Tooltip content={<CustomTooltip />} />
+            <Bar dataKey="leads" name="Leads" fill="#0F2942" radius={[4,4,0,0]} />
+            <Bar dataKey="converted" name="Converted" fill="#0ea5e9" radius={[4,4,0,0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+
+      {/* Conversion Funnel */}
+      <div className="lg:col-span-1 bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
+        <h3 className="font-bold text-slate-800 text-sm mb-1">Conversion Funnel</h3>
+        <p className="text-slate-400 text-xs mb-4">Lead-to-Close Pipeline</p>
+        <div className="space-y-2">
+          {FUNNEL_DATA.map((f, i) => (
+            <div key={f.stage}>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-slate-600">{f.stage}</span>
+                <span className="font-semibold text-slate-800">{f.value}</span>
+              </div>
+              <div className="h-5 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-700"
+                  style={{
+                    width: `${(f.value / FUNNEL_DATA[0].value) * 100}%`,
+                    backgroundColor: FUNNEL_COLORS[i] || '#0F2942',
+                  }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Rep Workload */}
+      <div className="lg:col-span-1 bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
+        <h3 className="font-bold text-slate-800 text-sm mb-1">Rep Workload</h3>
+        <p className="text-slate-400 text-xs mb-4">Active Leads per Sales Rep</p>
+        <ResponsiveContainer width="100%" height={200}>
+          <BarChart data={repWorkload} layout="vertical" margin={{ top: 0, right: 8, left: 10, bottom: 0 }}>
+            <XAxis type="number" tick={{ fontSize: 10 }} tickLine={false} axisLine={false} domain={[0, 12]} />
+            <YAxis dataKey="name" type="category" tick={{ fontSize: 10 }} tickLine={false} axisLine={false} width={50} />
+            <Tooltip content={<CustomTooltip />} />
+            <Bar dataKey="leads" name="Active Leads" radius={[0,4,4,0]}>
+              {repWorkload.map((r, i) => (
+                <Cell key={i} fill={r.leads >= 7 ? '#ef4444' : r.leads >= 5 ? '#f59e0b' : '#10b981'} />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+        <div className="flex gap-3 mt-3 text-xs text-slate-500">
+          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-emerald-500 inline-block"/>Low</span>
+          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-amber-500 inline-block"/>Medium</span>
+          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-red-500 inline-block"/>High</span>
+        </div>
+      </div>
+    </div>
+  );
+}
