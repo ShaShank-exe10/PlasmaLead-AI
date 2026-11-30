@@ -62,7 +62,7 @@ class ExtractionDraft(BaseModel):
     productInterest: Optional[str] = None
     intent: Optional[str] = None
     supportingText: Dict[str, str] = Field(default_factory=dict)
-    provider: Literal["gemini", "offline"]
+    provider: Literal["gemini", "openai", "offline"]
     fallbackReason: Optional[str] = None
 
 
@@ -76,7 +76,7 @@ class LeadBriefResponse(BaseModel):
     allowedChannels: List[str]
     allowedInternalActions: List[str]
     policyReason: str
-    provider: Literal["gemini", "ollama", "offline"]
+    provider: Literal["gemini", "openai", "ollama", "offline"]
     fallbackReason: Optional[str] = None
 
 

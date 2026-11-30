@@ -190,6 +190,8 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
                           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
                             brief.provider === 'ollama'
                               ? 'bg-emerald-100 text-emerald-700'
+                              : brief.provider === 'openai'
+                              ? 'bg-teal-100 text-teal-700'
                               : brief.provider === 'gemini'
                               ? 'bg-indigo-100 text-indigo-700'
                               : 'bg-slate-200 text-slate-700'
@@ -197,6 +199,8 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
                         >
                           {brief.provider === 'ollama'
                             ? 'Local AI'
+                            : brief.provider === 'openai'
+                            ? 'OpenAI'
                             : brief.provider === 'gemini'
                             ? 'Gemini'
                             : 'Offline fallback'}

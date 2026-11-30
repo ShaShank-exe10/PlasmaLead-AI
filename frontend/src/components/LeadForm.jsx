@@ -250,10 +250,17 @@ export default function LeadForm({ prefill, reps = SALES_REPS, onLeadCreated }) 
                       className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
                         draft.provider === 'gemini'
                           ? 'bg-indigo-100 text-indigo-700'
+                          : draft.provider === 'openai'
+                          ? 'bg-teal-100 text-teal-700'
                           : 'bg-slate-200 text-slate-700'
                       }`}
                     >
-                      Source: {draft.provider === 'gemini' ? 'Gemini' : 'Offline Fallback'}
+                      Source:{' '}
+                      {draft.provider === 'gemini'
+                        ? 'Gemini'
+                        : draft.provider === 'openai'
+                        ? 'OpenAI'
+                        : 'Offline Fallback'}
                     </span>
                   </div>
                   {draft.fallbackReason && (

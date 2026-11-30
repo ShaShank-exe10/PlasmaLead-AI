@@ -113,6 +113,8 @@ export default function App() {
                     className={`text-xs font-semibold px-3 py-1.5 rounded-full border ${
                       health.aiProvider === 'ollama'
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : health.aiProvider === 'openai'
+                        ? 'bg-teal-50 text-teal-700 border-teal-200'
                         : health.aiProvider === 'gemini'
                         ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                         : 'bg-slate-100 text-slate-700 border-slate-200'
@@ -121,6 +123,8 @@ export default function App() {
                     AI:{' '}
                     {health.aiProvider === 'ollama'
                       ? 'Local AI'
+                      : health.aiProvider === 'openai'
+                      ? 'OpenAI'
                       : health.aiProvider === 'gemini'
                       ? 'Gemini'
                       : 'Offline Mode'}

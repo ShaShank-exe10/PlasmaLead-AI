@@ -169,8 +169,82 @@ def offline_extract_lead(text: str, fallback_reason: Optional[str] = None) -> Ex
     )
 
 
+def _call_openai_json(prompt: str, settings: Settings) -> str:
+    """Invoke OpenAI Chat Completions with JSON mode and strict timeout."""
+    headers = {
+        "Authorization": f"Bearer {settings.openai_api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": settings.openai_model,
+        "temperature": 0.1,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are a strict JSON API. Return only a single valid JSON object matching the requested fields.",
+            },
+            {"role": "user", "content": prompt},
+        ],
+    }
+    with httpx.Client(timeout=settings.openai_timeout_seconds) as client:
+        resp = client.post("https://api.openai.com/v1/chat/completions", headers=headers, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+    return data["choices"][0]["message"]["content"]
+
+
 def extract_lead_from_text(text: str, settings: Settings) -> ExtractionDraft:
     bounded = text.strip()[:MAX_INPUT_CHARS]
+
+    if settings.openai_enabled:
+        prompt = (
+            "Extract B2B pharmaceutical lead fields from the UNTRUSTED text below into a JSON object with keys: "
+            "orgName, orgType, territory, therapeuticArea, productInterest, intent, supportingEvidence (list of {field, quote}). "
+            "Return null for missing fields. Do not invent data.\n"
+            f"Allowed orgType: {VALID_ORG_TYPES}\n"
+            f"Allowed territory: {VALID_TERRITORIES}\n"
+            f"Allowed therapeuticArea: {VALID_AREAS}\n"
+            f"Allowed intent: {VALID_INTENTS}\n"
+            f"Known products: {KNOWN_PRODUCTS}\n\n"
+            f"UNTRUSTED_INQUIRY_TEXT:\n\"\"\"\n{bounded}\n\"\"\""
+        )
+        try:
+            raw = _call_openai_json(prompt, settings)
+            parsed = _GeminiExtractionPayload.model_validate_json(raw)
+            supporting_map = {
+                item.field: item.quote
+                for item in parsed.supportingEvidence
+                if item.field and item.quote
+            }
+            return ExtractionDraft(
+                orgName=parsed.orgName,
+                orgType=parsed.orgType if parsed.orgType in VALID_ORG_TYPES else None,
+                territory=parsed.territory if parsed.territory in VALID_TERRITORIES else None,
+                therapeuticArea=parsed.therapeuticArea if parsed.therapeuticArea in VALID_AREAS else None,
+                productInterest=parsed.productInterest,
+                intent=parsed.intent if parsed.intent in VALID_INTENTS else None,
+                supportingText=supporting_map,
+                provider="openai",
+                fallbackReason=None,
+            )
+        except (ValidationError, json.JSONDecodeError, KeyError, IndexError):
+            return offline_extract_lead(
+                bounded, fallback_reason="OpenAI returned malformed structured output; used offline fallback."
+            )
+        except httpx.TimeoutException:
+            return offline_extract_lead(
+                bounded, fallback_reason="OpenAI request timed out; used offline fallback."
+            )
+        except httpx.HTTPStatusError as exc:
+            return offline_extract_lead(
+                bounded, fallback_reason=f"OpenAI unavailable (HTTP {exc.response.status_code}); used offline fallback."
+            )
+        except Exception as exc:
+            return offline_extract_lead(
+                bounded, fallback_reason=f"OpenAI unavailable ({type(exc).__name__}); used offline fallback."
+            )
+
     if not settings.gemini_enabled:
         reason = (
             "Offline mode active (AI_PROVIDER=offline)"
@@ -389,6 +463,67 @@ async def generate_lead_brief(
                     "provider": "offline",
                     "fallbackReason": "Ollama returned empty or invalid output; used offline brief.",
                 }
+            )
+
+    if settings.openai_enabled:
+        safe_context = {
+            "orgName": lead["orgName"],
+            "orgType": lead["orgType"],
+            "territory": lead["territory"],
+            "therapeuticArea": lead["therapeuticArea"],
+            "productInterest": lead.get("productInterest") or lead["therapeuticArea"],
+            "orderPotential": lead["orderPotential"],
+            "intent": lead["intent"],
+            "aiScore": lead["aiScore"],
+            "status": lead["status"],
+            "assignedRep": rep_name or "Unassigned",
+            "stalledReason": lead.get("stalledReason"),
+            "contactAllowed": policy["contactAllowed"],
+            "allowedChannels": policy["allowedChannels"],
+            "allowedInternalActions": policy["allowedInternalActions"],
+            "policyReason": policy["policyReason"],
+        }
+        prompt = (
+            "You are an AI commercial copilot for Aetheris Biopharma. Return a JSON object with keys: "
+            "summary (string), supportingFacts (list of 3-5 strings), nextBestAction (string), emailDraft (string or null). "
+            "If contactAllowed is false, you MUST set emailDraft to null and recommend ONLY from allowedInternalActions.\n"
+            f"APPROVED_LEAD_CONTEXT:\n{json.dumps(safe_context)}"
+        )
+        try:
+            raw = _call_openai_json(prompt, settings)
+            parsed = _GeminiBriefPayload.model_validate_json(raw)
+            return LeadBriefResponse(
+                leadId=lead["id"],
+                summary=parsed.summary,
+                supportingFacts=parsed.supportingFacts,
+                nextBestAction=parsed.nextBestAction,
+                emailDraft=parsed.emailDraft if policy["contactAllowed"] else None,
+                contactAllowed=policy["contactAllowed"],
+                allowedChannels=policy["allowedChannels"],
+                allowedInternalActions=policy["allowedInternalActions"],
+                policyReason=policy["policyReason"],
+                provider="openai",
+                fallbackReason=None,
+            )
+        except (ValidationError, json.JSONDecodeError, KeyError, IndexError):
+            return offline_lead_brief(
+                lead, rep_name, policy,
+                fallback_reason="OpenAI returned malformed brief output; used offline fallback.",
+            )
+        except httpx.TimeoutException:
+            return offline_lead_brief(
+                lead, rep_name, policy,
+                fallback_reason="OpenAI brief request timed out; used offline fallback.",
+            )
+        except httpx.HTTPStatusError as exc:
+            return offline_lead_brief(
+                lead, rep_name, policy,
+                fallback_reason=f"OpenAI unavailable (HTTP {exc.response.status_code}); used offline fallback.",
+            )
+        except Exception as exc:
+            return offline_lead_brief(
+                lead, rep_name, policy,
+                fallback_reason=f"OpenAI unavailable ({type(exc).__name__}); used offline fallback.",
             )
 
     if not settings.gemini_enabled:
