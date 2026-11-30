@@ -39,4 +39,9 @@ export const api = {
   recordInteraction: (id, payload) =>
     request(`/leads/${id}/interactions`, { method: 'POST', body: JSON.stringify(payload) }),
   getAnalytics: () => request('/analytics'),
+  loginExecutive: (email, password) =>
+    request('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
 };

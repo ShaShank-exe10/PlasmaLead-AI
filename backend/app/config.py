@@ -32,6 +32,8 @@ class Settings:
     ollama_timeout_seconds: int
     database_path: str
     stalled_days_threshold: int
+    executive_email: str
+    executive_password: str
 
     @property
     def gemini_enabled(self) -> bool:
@@ -113,6 +115,8 @@ def get_settings() -> Settings:
     stalled_days = max(1, min(stalled_days, 90))
 
     db_path = os.getenv("DATABASE_PATH", str(BASE_DIR / "pharmalead.db")).strip()
+    executive_email = os.getenv("EXECUTIVE_EMAIL", "executive@aetherisbiopharma.com").strip().lower()
+    executive_password = os.getenv("EXECUTIVE_PASSWORD", "Aetheris@2026")
 
     return Settings(
         ai_provider=ai_provider,
@@ -127,4 +131,6 @@ def get_settings() -> Settings:
         ollama_timeout_seconds=ollama_timeout,
         database_path=db_path,
         stalled_days_threshold=stalled_days,
+        executive_email=executive_email,
+        executive_password=executive_password,
     )

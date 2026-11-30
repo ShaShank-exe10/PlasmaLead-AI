@@ -288,9 +288,48 @@ export default function AboutVision() {
       </section>
 
       {/* ══════ TIMELINE ══════ */}
-      <section className="bg-[#f8fafc] py-20">
+      <section className="relative overflow-hidden bg-[#f8fafc] py-20">
+        {/* Themed pharmaceutical background photo collage */}
+        <div className="absolute inset-0 z-0 pointer-events-none select-none">
+          <div className="grid grid-cols-2 grid-rows-2 w-full h-full opacity-20">
+            <img
+              src="/images/hero-lab.jpg"
+              alt=""
+              className="w-full h-full object-cover"
+              onError={(e) => {
+                e.target.style.display = 'none';
+              }}
+            />
+            <img
+              src="/images/oncology-card.jpg"
+              alt=""
+              className="w-full h-full object-cover"
+              onError={(e) => {
+                e.target.style.display = 'none';
+              }}
+            />
+            <img
+              src="/images/cardiology-card.jpg"
+              alt=""
+              className="w-full h-full object-cover"
+              onError={(e) => {
+                e.target.style.display = 'none';
+              }}
+            />
+            <img
+              src="/images/diagnostics-card.jpg"
+              alt=""
+              className="w-full h-full object-cover"
+              onError={(e) => {
+                e.target.style.display = 'none';
+              }}
+            />
+          </div>
+          <div className="absolute inset-0 bg-gradient-to-b from-[#f8fafc]/90 via-[#f8fafc]/75 to-[#f8fafc]/90" />
+        </div>
+
         <motion.div
-          className="max-w-7xl mx-auto px-6"
+          className="relative z-10 max-w-7xl mx-auto px-6"
           variants={containerVariants}
           initial="hidden"
           whileInView="visible"
@@ -403,19 +442,9 @@ export default function AboutVision() {
           <h2 className="text-3xl sm:text-4xl font-bold text-white mb-4">
             Partner with Aetheris Biopharma
           </h2>
-          <p className="text-slate-300 max-w-xl mx-auto mb-8 leading-relaxed">
+          <p className="text-slate-300 max-w-xl mx-auto leading-relaxed">
             Whether you're a hospital, pharmacy chain, or distribution network — let's explore how we can deliver better health outcomes together.
           </p>
-          <motion.button
-            whileHover={{ scale: 1.04, boxShadow: '0 0 24px rgba(14,165,233,0.45)' }}
-            whileTap={{ scale: 0.97 }}
-            onClick={() =>
-              document.getElementById('lead-form')?.scrollIntoView({ behavior: 'smooth' })
-            }
-            className="px-7 py-3 bg-sky-500 hover:bg-sky-400 text-white font-semibold rounded-lg transition-colors shadow-lg shadow-sky-500/25"
-          >
-            Get in Touch
-          </motion.button>
         </motion.div>
       </section>
 

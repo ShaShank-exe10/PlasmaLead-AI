@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import hmac
 import json
 from typing import Optional
 import uuid
@@ -18,6 +19,7 @@ from .domain import (
     serialize_lead,
 )
 from .schemas import (
+    ExecutiveLoginRequest,
     ExtractRequest,
     ExtractionDraft,
     InteractionCreate,
@@ -482,4 +484,21 @@ def get_analytics(conn=Depends(get_db), settings: Settings = Depends(get_setting
         },
         "territoryData": territory_data,
         "repWorkload": rep_workload,
+    }
+
+
+@app.post("/api/auth/login")
+def executive_login(payload: ExecutiveLoginRequest, settings: Settings = Depends(get_settings)):
+    email_match = hmac.compare_digest(payload.email.strip().lower(), settings.executive_email)
+    password_match = hmac.compare_digest(payload.password, settings.executive_password)
+    if not (email_match and password_match):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid executive credentials. Access restricted to authorized executives.",
+        )
+    return {
+        "authenticated": True,
+        "role": "Executive",
+        "email": settings.executive_email,
+        "name": "Aetheris Executive",
     }

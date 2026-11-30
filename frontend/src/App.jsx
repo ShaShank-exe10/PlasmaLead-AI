@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ReactLenis } from 'lenis/react';
 import { AnimatePresence, motion } from 'motion/react';
-import { BellRinging, Check } from '@phosphor-icons/react';
+import { BellRinging, Check, SignOut } from '@phosphor-icons/react';
 import Navbar from './components/Navbar';
 import HeroSection from './components/HeroSection';
 import ProductCatalog from './components/ProductCatalog';
@@ -12,9 +12,20 @@ import AnalyticsSection from './components/AnalyticsSection';
 import { INITIAL_LEADS, SALES_REPS } from './data/sampleData';
 import { api } from './api/client';
 import AboutVision from './components/AboutVision';
+import ExecutiveLogin from './components/ExecutiveLogin';
+
+const EXEC_SESSION_KEY = 'pharmalead_exec_session';
 
 export default function App() {
   const [mode, setMode] = useState('portal');
+  const [executiveSession, setExecutiveSession] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem(EXEC_SESSION_KEY);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
   const [leads, setLeads] = useState(INITIAL_LEADS);
   const [reps, setReps] = useState(SALES_REPS);
   const [notifications, setNotifications] = useState([]);
@@ -63,6 +74,24 @@ export default function App() {
     await loadBackendData();
   };
 
+  const handleExecutiveLogin = (session) => {
+    setExecutiveSession(session);
+    try {
+      sessionStorage.setItem(EXEC_SESSION_KEY, JSON.stringify(session));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleExecutiveLogout = () => {
+    setExecutiveSession(null);
+    try {
+      sessionStorage.removeItem(EXEC_SESSION_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   return (
@@ -102,6 +131,19 @@ export default function App() {
               transition={{ duration: 0.3 }}
             >
               <AboutVision />
+            </motion.div>
+          ) : !executiveSession ? (
+            <motion.div
+              key="exec-login"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.3 }}
+            >
+              <ExecutiveLogin
+                backendOnline={health.backendOnline}
+                onLoginSuccess={handleExecutiveLogin}
+              />
             </motion.div>
           ) : (
             <motion.div
@@ -144,6 +186,13 @@ export default function App() {
                     <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse" />
                     {health.backendOnline ? 'SQLite Live' : 'Local Preview'} · {leads.length} leads
                   </div>
+                  <button
+                    onClick={handleExecutiveLogout}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-[#0F2942] transition-colors"
+                  >
+                    <SignOut size={13} />
+                    Sign Out
+                  </button>
                 </div>
               </div>
 
@@ -163,7 +212,20 @@ export default function App() {
                   <p className="text-xs text-slate-400">
                     No notifications yet. Approve a pending lead assignment below to trigger an idempotent rep alert.
                   </p>
-                ) : (
+                ) : !executiveSession ? (
+            <motion.div
+              key="exec-login"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.3 }}
+            >
+              <ExecutiveLogin
+                backendOnline={health.backendOnline}
+                onLoginSuccess={handleExecutiveLogin}
+              />
+            </motion.div>
+          ) : (
                   <div className="space-y-2">
                     {notifications.map((n) => (
                       <div
