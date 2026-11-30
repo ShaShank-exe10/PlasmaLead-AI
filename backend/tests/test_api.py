@@ -21,6 +21,47 @@ def client(tmp_path: Path, monkeypatch):
         yield c
 
 
+@pytest.fixture()
+def auth_headers(client: TestClient) -> dict:
+    res = client.post(
+        "/api/auth/login",
+        json={"email": "executive@aetherisbiopharma.com", "password": "Aetheris@2026"},
+    )
+    assert res.status_code == 200
+    token = res.json()["token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_executive_auth_and_authorization(client: TestClient, monkeypatch):
+    # Protected CRM endpoints must reject unauthenticated requests
+    assert client.get("/api/leads").status_code == 401
+    assert client.get("/api/reps").status_code == 401
+    assert client.get("/api/notifications").status_code == 401
+    assert client.get("/api/analytics").status_code == 401
+    assert client.post("/api/leads/l1/approve").status_code == 401
+    assert client.post("/api/leads/l1/brief").status_code == 401
+
+    # Invalid login must fail with 401
+    bad = client.post(
+        "/api/auth/login",
+        json={"email": "executive@aetherisbiopharma.com", "password": "wrong-password"},
+    )
+    assert bad.status_code == 401
+
+    # Valid login returns signed Bearer token
+    good = client.post(
+        "/api/auth/login",
+        json={"email": "executive@aetherisbiopharma.com", "password": "Aetheris@2026"},
+    )
+    assert good.status_code == 200
+    token = good.json()["token"]
+    assert token
+
+    # Demo login respects ENABLE_DEMO_LOGIN=false
+    monkeypatch.setenv("ENABLE_DEMO_LOGIN", "false")
+    assert client.post("/api/auth/demo-login").status_code == 403
+
+
 def test_offline_startup_no_key_and_no_secret_leak(client: TestClient):
     res = client.get("/api/health")
     assert res.status_code == 200
@@ -116,26 +157,26 @@ def test_duplicate_detection_and_creation(client: TestClient):
     assert created["approvalStatus"] == "Pending Approval"
 
 
-def test_idempotent_notification_on_approval(client: TestClient):
+def test_idempotent_notification_on_approval(client: TestClient, auth_headers: dict):
     # l1 starts as Pending Approval assigned to r1
-    res1 = client.post("/api/leads/l1/approve")
+    res1 = client.post("/api/leads/l1/approve", headers=auth_headers)
     assert res1.status_code == 200
     assert res1.json()["notificationCreated"] is True
     assert res1.json()["lead"]["approvalStatus"] == "Approved"
 
     # Retry approval -> idempotent, no duplicate notification
-    res2 = client.post("/api/leads/l1/approve")
+    res2 = client.post("/api/leads/l1/approve", headers=auth_headers)
     assert res2.status_code == 200
     assert res2.json()["notificationCreated"] is False
 
-    notifs = client.get("/api/notifications").json()
+    notifs = client.get("/api/notifications", headers=auth_headers).json()
     l1_notifs = [n for n in notifs if n["leadId"] == "l1" and n["eventType"] == "ASSIGNMENT_APPROVED"]
     assert len(l1_notifs) == 1
 
 
-def test_blocked_outreach_when_consent_missing(client: TestClient):
+def test_blocked_outreach_when_consent_missing(client: TestClient, auth_headers: dict):
     # l5 has consent=False
-    brief_res = client.post("/api/leads/l5/brief")
+    brief_res = client.post("/api/leads/l5/brief", headers=auth_headers)
     assert brief_res.status_code == 200
     brief = brief_res.json()
     assert brief["contactAllowed"] is False
@@ -148,19 +189,20 @@ def test_blocked_outreach_when_consent_missing(client: TestClient):
     int_res = client.post(
         "/api/leads/l5/interactions",
         json={"channel": "Email", "notes": "Attempted outreach", "approved": True},
+        headers=auth_headers,
     )
     assert int_res.status_code == 403
 
 
-def test_overdue_followup_and_stalled_detection(client: TestClient):
-    leads = client.get("/api/leads").json()
+def test_overdue_followup_and_stalled_detection(client: TestClient, auth_headers: dict):
+    leads = client.get("/api/leads", headers=auth_headers).json()
     l3 = next(l for l in leads if l["id"] == "l3")
     assert l3["isOverdue"] is True
     assert l3["stalledReason"] is not None
     assert "overdue" in l3["stalledReason"].lower()
 
 
-def test_ollama_lead_brief_success_and_policy_preserved(client: TestClient, monkeypatch):
+def test_ollama_lead_brief_success_and_policy_preserved(client: TestClient, auth_headers: dict, monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "ollama")
     monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
     monkeypatch.setenv("OLLAMA_MODEL", "qwen2.5:1.5b")
@@ -177,7 +219,7 @@ def test_ollama_lead_brief_success_and_policy_preserved(client: TestClient, monk
 
     with patch("app.ai_service.httpx.AsyncClient.post", mock_post):
         # l2 is approved with consent -> Local AI summary + permitted outreach
-        res = client.post("/api/leads/l2/brief")
+        res = client.post("/api/leads/l2/brief", headers=auth_headers)
         assert res.status_code == 200
         body = res.json()
         assert body["provider"] == "ollama"
@@ -186,7 +228,7 @@ def test_ollama_lead_brief_success_and_policy_preserved(client: TestClient, monk
         assert body["emailDraft"] is not None
 
         # l5 is missing consent -> Local AI summary, but policy MUST still block outreach
-        res_blocked = client.post("/api/leads/l5/brief")
+        res_blocked = client.post("/api/leads/l5/brief", headers=auth_headers)
         assert res_blocked.status_code == 200
         blocked_body = res_blocked.json()
         assert blocked_body["provider"] == "ollama"
@@ -195,7 +237,7 @@ def test_ollama_lead_brief_success_and_policy_preserved(client: TestClient, monk
         assert "consent" in blocked_body["policyReason"].lower()
 
 
-def test_ollama_unavailable_and_invalid_output_fallbacks(client: TestClient, monkeypatch):
+def test_ollama_unavailable_and_invalid_output_fallbacks(client: TestClient, auth_headers: dict, monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "ollama")
 
     # 1. Unavailable Ollama (ConnectError) -> falls back cleanly to offline
@@ -203,7 +245,7 @@ def test_ollama_unavailable_and_invalid_output_fallbacks(client: TestClient, mon
         "app.ai_service.httpx.AsyncClient.post",
         AsyncMock(side_effect=httpx.ConnectError("Connection refused")),
     ):
-        res = client.post("/api/leads/l2/brief")
+        res = client.post("/api/leads/l2/brief", headers=auth_headers)
         assert res.status_code == 200
         body = res.json()
         assert body["provider"] == "offline"
@@ -214,7 +256,7 @@ def test_ollama_unavailable_and_invalid_output_fallbacks(client: TestClient, mon
     bad_resp.raise_for_status.return_value = None
     bad_resp.json.return_value = {"message": {"content": ""}}
     with patch("app.ai_service.httpx.AsyncClient.post", AsyncMock(return_value=bad_resp)):
-        res2 = client.post("/api/leads/l2/brief")
+        res2 = client.post("/api/leads/l2/brief", headers=auth_headers)
         assert res2.status_code == 200
         body2 = res2.json()
         assert body2["provider"] == "offline"

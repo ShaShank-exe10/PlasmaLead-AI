@@ -1,7 +1,11 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import secrets
+from typing import Tuple
 from dotenv import load_dotenv
+
+_EPHEMERAL_AUTH_SECRET = secrets.token_hex(32)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ROOT_DIR = BASE_DIR.parent
@@ -34,6 +38,9 @@ class Settings:
     stalled_days_threshold: int
     executive_email: str
     executive_password: str
+    auth_secret: str
+    enable_demo_login: bool
+    cors_origins: Tuple[str, ...]
 
     @property
     def gemini_enabled(self) -> bool:
@@ -117,6 +124,10 @@ def get_settings() -> Settings:
     db_path = os.getenv("DATABASE_PATH", str(BASE_DIR / "pharmalead.db")).strip()
     executive_email = os.getenv("EXECUTIVE_EMAIL", "executive@aetherisbiopharma.com").strip().lower()
     executive_password = os.getenv("EXECUTIVE_PASSWORD", "Aetheris@2026")
+    auth_secret = os.getenv("AUTH_SECRET", "").strip() or _EPHEMERAL_AUTH_SECRET
+    enable_demo_login = os.getenv("ENABLE_DEMO_LOGIN", "true").strip().lower() in ("1", "true", "yes")
+    raw_cors = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+    cors_origins = tuple(o.strip() for o in raw_cors.split(",") if o.strip())
 
     return Settings(
         ai_provider=ai_provider,
@@ -133,4 +144,7 @@ def get_settings() -> Settings:
         stalled_days_threshold=stalled_days,
         executive_email=executive_email,
         executive_password=executive_password,
+        auth_secret=auth_secret,
+        enable_demo_login=enable_demo_login,
+        cors_origins=cors_origins,
     )

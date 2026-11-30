@@ -310,7 +310,7 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
               {rep && (
                 <div>
                   <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3">
-                    Assigned Territory Rep ({lead.approvalStatus})
+                    Assigned Territory Rep ({lead.approvalStatus || 'Pending Approval'})
                   </h4>
                   <div className="bg-slate-50 rounded-xl p-4 flex items-start gap-3">
                     <div className="w-10 h-10 rounded-full bg-[#0F2942] text-white text-sm font-bold flex items-center justify-center shrink-0">

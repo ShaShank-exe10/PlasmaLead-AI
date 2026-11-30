@@ -1,8 +1,25 @@
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
 
+let authToken = null;
+try {
+  const saved = sessionStorage.getItem('pharmalead_exec_session');
+  if (saved) authToken = JSON.parse(saved)?.token || null;
+} catch {
+  // ignore storage errors
+}
+
+export function setAuthToken(token) {
+  authToken = token || null;
+}
+
 async function request(path, options = {}) {
+  const authHeader = authToken ? { Authorization: `Bearer ${authToken}` } : {};
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeader,
+      ...(options.headers || {}),
+    },
     ...options,
   });
   const data = await res.json().catch(() => null);
@@ -43,5 +60,9 @@ export const api = {
     request('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    }),
+  demoLoginExecutive: () =>
+    request('/auth/demo-login', {
+      method: 'POST',
     }),
 };

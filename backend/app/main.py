@@ -1,11 +1,14 @@
+import base64
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import hashlib
 import hmac
 import json
+import time
 from typing import Optional
 import uuid
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .ai_service import extract_lead_from_text, generate_lead_brief
@@ -44,11 +47,51 @@ app = FastAPI(title="PharmaLead AI API", version="1.3.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=list(get_settings().cors_origins),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _create_executive_token(email: str, settings: Settings, ttl_seconds: int = 43200) -> str:
+    payload = {
+        "sub": email,
+        "role": "Executive",
+        "exp": int(time.time()) + ttl_seconds,
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(settings.auth_secret.encode("utf-8"), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{b64}.{sig}"
+
+
+def require_executive(
+    authorization: Optional[str] = Header(default=None),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Executive authentication required.")
+    token = authorization[7:].strip()
+    parts = token.split(".", 1)
+    if len(parts) != 2:
+        raise HTTPException(status_code=401, detail="Invalid authentication token.")
+    b64, sig = parts
+    expected_sig = hmac.new(
+        settings.auth_secret.encode("utf-8"), b64.encode("ascii"), hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        raise HTTPException(status_code=401, detail="Invalid authentication token.")
+    try:
+        padded = b64 + "=" * (-len(b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=401, detail="Malformed authentication token.")
+    if payload.get("exp", 0) < int(time.time()):
+        raise HTTPException(status_code=401, detail="Executive session expired. Please sign in again.")
+    if payload.get("role") != "Executive":
+        raise HTTPException(status_code=403, detail="Executive role required.")
+    return payload
 
 
 def get_db(settings: Settings = Depends(get_settings)):
@@ -65,7 +108,7 @@ def health(settings: Settings = Depends(get_settings)):
 
 
 @app.get("/api/reps")
-def list_reps(conn=Depends(get_db)):
+def list_reps(conn=Depends(get_db), _exec=Depends(require_executive)):
     rows = conn.execute("SELECT * FROM sales_reps ORDER BY name ASC").fetchall()
     return [
         {
@@ -87,6 +130,7 @@ def list_leads(
     stalled_only: bool = Query(default=False),
     conn=Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _exec=Depends(require_executive),
 ):
     rows = conn.execute("SELECT * FROM leads ORDER BY ai_score DESC, submitted_at DESC").fetchall()
     leads = [serialize_lead(r, settings.stalled_days_threshold) for r in rows]
@@ -207,6 +251,7 @@ def approve_lead_assignment(
     lead_id: str,
     conn=Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _exec=Depends(require_executive),
 ):
     lead = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
     if not lead:
@@ -279,6 +324,7 @@ def update_lead(
     payload: LeadUpdate,
     conn=Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _exec=Depends(require_executive),
 ):
     lead = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
     if not lead:
@@ -315,6 +361,7 @@ def list_notifications(
     repId: Optional[str] = Query(default=None),
     unreadOnly: bool = Query(default=False),
     conn=Depends(get_db),
+    _exec=Depends(require_executive),
 ):
     sql = """
         SELECT n.*, r.name AS rep_name, l.org_name AS org_name
@@ -349,7 +396,11 @@ def list_notifications(
 
 
 @app.post("/api/notifications/{notif_id}/read")
-def mark_notification_read(notif_id: str, conn=Depends(get_db)):
+def mark_notification_read(
+    notif_id: str,
+    conn=Depends(get_db),
+    _exec=Depends(require_executive),
+):
     with conn:
         cur = conn.execute("UPDATE notifications SET is_read = 1 WHERE id = ?", (notif_id,))
         if cur.rowcount == 0:
@@ -370,6 +421,7 @@ async def ai_lead_brief(
     lead_id: str,
     conn=Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _exec=Depends(require_executive),
 ):
     row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
     if not row:
@@ -391,6 +443,7 @@ def record_interaction(
     payload: InteractionCreate,
     conn=Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _exec=Depends(require_executive),
 ):
     if not payload.approved:
         raise HTTPException(
@@ -440,7 +493,11 @@ def record_interaction(
 
 
 @app.get("/api/analytics")
-def get_analytics(conn=Depends(get_db), settings: Settings = Depends(get_settings)):
+def get_analytics(
+    conn=Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _exec=Depends(require_executive),
+):
     rows = conn.execute("SELECT * FROM leads").fetchall()
     leads = [serialize_lead(r, settings.stalled_days_threshold) for r in rows]
     reps = conn.execute("SELECT * FROM sales_reps").fetchall()
@@ -496,9 +553,28 @@ def executive_login(payload: ExecutiveLoginRequest, settings: Settings = Depends
             status_code=401,
             detail="Invalid executive credentials. Access restricted to authorized executives.",
         )
+    token = _create_executive_token(settings.executive_email, settings)
     return {
         "authenticated": True,
         "role": "Executive",
         "email": settings.executive_email,
         "name": "Aetheris Executive",
+        "token": token,
+    }
+
+
+@app.post("/api/auth/demo-login")
+def executive_demo_login(settings: Settings = Depends(get_settings)):
+    if not settings.enable_demo_login:
+        raise HTTPException(
+            status_code=403,
+            detail="Demo login is disabled in this environment.",
+        )
+    token = _create_executive_token(settings.executive_email, settings)
+    return {
+        "authenticated": True,
+        "role": "Executive",
+        "email": settings.executive_email,
+        "name": "Aetheris Executive",
+        "token": token,
     }

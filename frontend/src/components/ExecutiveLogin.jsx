@@ -12,8 +12,7 @@ import {
 } from '@phosphor-icons/react';
 import { api } from '../api/client';
 
-const FALLBACK_EXEC_EMAIL = 'executive@aetherisbiopharma.com';
-const FALLBACK_EXEC_PASSWORD = import.meta.env.VITE_EXECUTIVE_PASSWORD || 'Aetheris@2026';
+const DEMO_EXEC_EMAIL = 'executive@aetherisbiopharma.com';
 
 export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
   const [email, setEmail] = useState('');
@@ -27,26 +26,13 @@ export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
     setLoading(true);
 
     try {
-      if (backendOnline) {
-        const res = await api.loginExecutive(loginEmail.trim(), loginPassword);
-        onLoginSuccess(res);
-      } else {
-        if (
-          loginEmail.trim().toLowerCase() === FALLBACK_EXEC_EMAIL &&
-          loginPassword === FALLBACK_EXEC_PASSWORD
-        ) {
-          onLoginSuccess({
-            authenticated: true,
-            role: 'Executive',
-            email: FALLBACK_EXEC_EMAIL,
-            name: 'Aetheris Executive',
-          });
-        } else {
-          throw new Error(
-            'Invalid executive credentials. Access restricted to authorized executives.'
-          );
-        }
+      if (!backendOnline) {
+        throw new Error(
+          'Backend API is offline. Start the FastAPI server to authenticate executive credentials, or use Quick Demo Login in Local Preview.'
+        );
       }
+      const res = await api.loginExecutive(loginEmail.trim(), loginPassword);
+      onLoginSuccess(res);
     } catch (err) {
       setError(
         err?.message ||
@@ -63,9 +49,26 @@ export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
   };
 
   const handleQuickDemoLogin = async () => {
-    setEmail(FALLBACK_EXEC_EMAIL);
-    setPassword(FALLBACK_EXEC_PASSWORD);
-    await performLogin(FALLBACK_EXEC_EMAIL, FALLBACK_EXEC_PASSWORD);
+    setError('');
+    setLoading(true);
+    try {
+      if (backendOnline) {
+        const res = await api.demoLoginExecutive();
+        onLoginSuccess(res);
+      } else {
+        onLoginSuccess({
+          authenticated: true,
+          role: 'Executive',
+          email: DEMO_EXEC_EMAIL,
+          name: 'Aetheris Executive (Preview)',
+          token: null,
+        });
+      }
+    } catch (err) {
+      setError(err?.message || 'Demo login is unavailable in this environment.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

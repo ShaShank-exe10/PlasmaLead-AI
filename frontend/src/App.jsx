@@ -10,7 +10,7 @@ import KPICards from './components/KPICards';
 import LeadQueueTable from './components/LeadQueueTable';
 import AnalyticsSection from './components/AnalyticsSection';
 import { INITIAL_LEADS, SALES_REPS } from './data/sampleData';
-import { api } from './api/client';
+import { api, setAuthToken } from './api/client';
 import AboutVision from './components/AboutVision';
 import ExecutiveLogin from './components/ExecutiveLogin';
 
@@ -34,20 +34,34 @@ export default function App() {
 
   const loadBackendData = useCallback(async () => {
     try {
-      const [h, l, r, n] = await Promise.all([
-        api.health(),
-        api.getLeads(),
-        api.getReps(),
-        api.getNotifications(),
-      ]);
+      const h = await api.health();
       setHealth({ ...h, backendOnline: true });
-      setLeads(l);
-      setReps(r);
-      setNotifications(n);
-    } catch {
+
+      if (executiveSession?.token) {
+        setAuthToken(executiveSession.token);
+        const [l, r, n] = await Promise.all([
+          api.getLeads(),
+          api.getReps(),
+          api.getNotifications(),
+        ]);
+        setLeads(l);
+        setReps(r);
+        setNotifications(n);
+      }
+    } catch (err) {
+      if (err?.status === 401) {
+        setAuthToken(null);
+        setExecutiveSession(null);
+        try {
+          sessionStorage.removeItem(EXEC_SESSION_KEY);
+        } catch {
+          // ignore storage errors
+        }
+        return;
+      }
       setHealth((prev) => ({ ...prev, backendOnline: false }));
     }
-  }, []);
+  }, [executiveSession?.token]);
 
   useEffect(() => {
     loadBackendData();
@@ -75,6 +89,7 @@ export default function App() {
   };
 
   const handleExecutiveLogin = (session) => {
+    setAuthToken(session?.token || null);
     setExecutiveSession(session);
     try {
       sessionStorage.setItem(EXEC_SESSION_KEY, JSON.stringify(session));
@@ -84,6 +99,7 @@ export default function App() {
   };
 
   const handleExecutiveLogout = () => {
+    setAuthToken(null);
     setExecutiveSession(null);
     try {
       sessionStorage.removeItem(EXEC_SESSION_KEY);

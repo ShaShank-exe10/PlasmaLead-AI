@@ -1,10 +1,10 @@
 import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
-  FunnelChart, Funnel, LabelList, Cell
+  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell
 } from 'recharts';
-import { SALES_REPS, TERRITORY_DATA, FUNNEL_DATA } from '../data/sampleData';
+import { SALES_REPS } from '../data/sampleData';
 
-const FUNNEL_COLORS = ['#0F2942','#1a3a5c','#1e4976','#0ea5e9','#38bdf8'];
+const TERRITORIES = ['Bengaluru', 'Mumbai', 'Delhi NCR', 'Hyderabad', 'Chennai'];
+const FUNNEL_COLORS = ['#0F2942', '#1a3a5c', '#1e4976', '#0ea5e9', '#38bdf8'];
 
 const CustomTooltip = ({ active, payload, label }) => {
   if (!active || !payload?.length) return null;
@@ -28,6 +28,21 @@ export default function AnalyticsSection({ leads }) {
     capacity: 10,
   }));
 
+  const territoryData = TERRITORIES.map(t => ({
+    territory: t,
+    leads: leads.filter(l => l.territory === t).length,
+    converted: leads.filter(l => l.territory === t && l.status === 'Accepted').length,
+  }));
+
+  const totalLeads = leads.length || 1;
+  const funnelData = [
+    { stage: 'Total Inquiries', value: leads.length },
+    { stage: 'AI Scored (≥65)', value: leads.filter(l => l.aiScore >= 65).length },
+    { stage: 'Approved', value: leads.filter(l => l.approvalStatus === 'Approved').length },
+    { stage: 'Hot / Qualified', value: leads.filter(l => ['Hot Lead', 'Qualified', 'Accepted'].includes(l.status)).length },
+    { stage: 'Accepted / Engaged', value: leads.filter(l => l.status === 'Accepted').length },
+  ];
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
       {/* Territory Performance */}
@@ -35,7 +50,7 @@ export default function AnalyticsSection({ leads }) {
         <h3 className="font-bold text-slate-800 text-sm mb-1">Territory Performance</h3>
         <p className="text-slate-400 text-xs mb-4">Leads & Conversion by Region</p>
         <ResponsiveContainer width="100%" height={200}>
-          <BarChart data={TERRITORY_DATA} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
+          <BarChart data={territoryData} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
             <XAxis dataKey="territory" tick={{ fontSize: 10 }} tickLine={false} axisLine={false}
               tickFormatter={v => v.split(' ')[0]} />
             <YAxis tick={{ fontSize: 10 }} tickLine={false} axisLine={false} />
@@ -51,7 +66,7 @@ export default function AnalyticsSection({ leads }) {
         <h3 className="font-bold text-slate-800 text-sm mb-1">Conversion Funnel</h3>
         <p className="text-slate-400 text-xs mb-4">Lead-to-Close Pipeline</p>
         <div className="space-y-2">
-          {FUNNEL_DATA.map((f, i) => (
+          {funnelData.map((f, i) => (
             <div key={f.stage}>
               <div className="flex justify-between text-xs mb-1">
                 <span className="text-slate-600">{f.stage}</span>
@@ -61,7 +76,7 @@ export default function AnalyticsSection({ leads }) {
                 <div
                   className="h-full rounded-full transition-all duration-700"
                   style={{
-                    width: `${(f.value / FUNNEL_DATA[0].value) * 100}%`,
+                    width: `${(f.value / totalLeads) * 100}%`,
                     backgroundColor: FUNNEL_COLORS[i] || '#0F2942',
                   }}
                 />
