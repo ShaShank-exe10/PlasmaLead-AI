@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: pharmalead-ai-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: AI_PROVIDER
+        value: openrouter
+      - key: OPENROUTER_MODEL
+        value: openrouter/free
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: DB_PROVIDER
+        value: postgresql
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: EXECUTIVE_EMAIL
+        value: executive@aetherisbiopharma.com
+      - key: EXECUTIVE_PASSWORD
+        sync: false
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: ENABLE_DEMO_LOGIN
+        value: "false"
+      - key: CORS_ORIGINS
+        sync: false

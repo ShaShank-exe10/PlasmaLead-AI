@@ -1,0 +1,4 @@
+orgName,orgType,therapeuticArea,productInterest,orderPotential,intent,territory,email,phone,consent,leadSource,followUpDate
+"[SYNTHETIC DEMO] Manipal Oncology Center",Hospital,Oncology,OncoPrime-X,₹25L+/month,Bulk Quotation,Bengaluru,oncology.demo@example.in,9845011223,true,Conference & Exhibition,2026-12-05
+"[SYNTHETIC DEMO] Metro Care Diagnostics",Diagnostic Lab,Diagnostics,RapidPath-CRP,₹5L–15L/month,Demo Request,Mumbai,labs.demo@example.in,9820199887,true,CSV Import,2026-12-06
+"[SYNTHETIC DEMO] Apex Pharma Distributors",Distributor,Anti-Infectives,BetaShield-C,₹15L–25L/month,Bulk Quotation,Hyderabad,dist.demo@example.in,9849055667,true,Distributor Referral,2026-12-04

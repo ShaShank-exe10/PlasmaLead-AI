@@ -9,6 +9,7 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from .config import Settings
+from .domain import build_deterministic_nba
 from .schemas import ExtractionDraft, LeadBriefResponse
 
 MAX_INPUT_CHARS = 4000
@@ -673,10 +674,12 @@ def offline_lead_brief(
     rep_name: Optional[str],
     policy: Dict[str, Any],
     fallback_reason: Optional[str] = None,
+    rep_active_leads: int = 0,
 ) -> LeadBriefResponse:
     score = lead["aiScore"]
+    nba_struct = build_deterministic_nba(lead, rep_name, policy, rep_active_leads=rep_active_leads)
     if not policy["contactAllowed"]:
-        nba = f"Internal Action Only: {policy['allowedInternalActions'][0]}."
+        nba = f"{nba_struct['recommendedAction']}: {nba_struct['actionReason']}"
         draft = None
     elif score >= 85:
         nba = "Schedule an Executive Discovery Call within 48 hours and prepare a custom bulk pricing deck."
@@ -726,6 +729,14 @@ def offline_lead_brief(
         summary=summary,
         supportingFacts=facts,
         nextBestAction=nba,
+        recommendedAction=nba_struct["recommendedAction"],
+        actionReason=nba_struct["actionReason"],
+        recommendedChannel=nba_struct["recommendedChannel"],
+        suggestedFollowUpDate=nba_struct["suggestedFollowUpDate"],
+        priorityLevel=nba_struct["priorityLevel"],
+        assignedRepName=nba_struct["assignedRepName"],
+        opportunityContext=nba_struct["opportunityContext"],
+        complianceRestrictions=nba_struct["complianceRestrictions"],
         emailDraft=draft,
         contactAllowed=policy["contactAllowed"],
         allowedChannels=policy["allowedChannels"],
@@ -791,7 +802,9 @@ async def generate_lead_brief(
     rep_name: Optional[str],
     policy: Dict[str, Any],
     settings: Settings,
+    rep_active_leads: int = 0,
 ) -> LeadBriefResponse:
+    nba_struct = build_deterministic_nba(lead, rep_name, policy, rep_active_leads=rep_active_leads)
     if settings.openrouter_enabled:
         cache_key = (
             f"openrouter:{settings.openrouter_model}:{lead['id']}:"
@@ -841,7 +854,15 @@ async def generate_lead_brief(
                     leadId=lead["id"],
                     summary=parsed.summary,
                     supportingFacts=parsed.supportingFacts,
-                    nextBestAction=parsed.nextBestAction,
+                    nextBestAction=parsed.nextBestAction if policy["contactAllowed"] else f"{nba_struct['recommendedAction']}: {nba_struct['actionReason']}",
+                    recommendedAction=nba_struct["recommendedAction"],
+                    actionReason=parsed.nextBestAction if policy["contactAllowed"] else nba_struct["actionReason"],
+                    recommendedChannel=nba_struct["recommendedChannel"],
+                    suggestedFollowUpDate=nba_struct["suggestedFollowUpDate"],
+                    priorityLevel=nba_struct["priorityLevel"],
+                    assignedRepName=nba_struct["assignedRepName"],
+                    opportunityContext=nba_struct["opportunityContext"],
+                    complianceRestrictions=nba_struct["complianceRestrictions"],
                     emailDraft=parsed.emailDraft if policy["contactAllowed"] else None,
                     contactAllowed=policy["contactAllowed"],
                     allowedChannels=policy["allowedChannels"],
@@ -870,7 +891,7 @@ async def generate_lead_brief(
 
             # Tier-2 fallback: Ollama, if available
             _record_usage(fallback=1)
-            base_brief = offline_lead_brief(lead, rep_name, policy)
+            base_brief = offline_lead_brief(lead, rep_name, policy, rep_active_leads=rep_active_leads)
             try:
                 summary = await _call_ollama_summary(lead, settings)
                 _record_usage(succeeded=1, provider="ollama", model=settings.ollama_model)

@@ -53,6 +53,19 @@ export const api = {
     request('/ai/extract', { method: 'POST', body: JSON.stringify({ text }) }),
   getLeadBrief: (id) =>
     request(`/leads/${id}/brief`, { method: 'POST' }),
+  getLeadRecommendation: (id) =>
+    request(`/leads/${id}/recommendation`),
+  reassignLead: (id, repId, reason = '') =>
+    request(`/leads/${id}/reassign`, {
+      method: 'POST',
+      body: JSON.stringify({ repId, reason }),
+    }),
+  importLeadsCsv: (payload) =>
+    request('/leads/import-csv', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getCsvTemplateUrl: () => `${API_BASE}/leads/import-template`,
   recordInteraction: (id, payload) =>
     request(`/leads/${id}/interactions`, { method: 'POST', body: JSON.stringify(payload) }),
   getAnalytics: () => request('/analytics'),

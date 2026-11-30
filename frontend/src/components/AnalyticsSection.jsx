@@ -43,8 +43,25 @@ export default function AnalyticsSection({ leads }) {
     { stage: 'Accepted / Engaged', value: leads.filter(l => l.status === 'Accepted').length },
   ];
 
+  const sourceCounts = {};
+  for (const l of leads) {
+    const src = l.leadSource || 'Website Enquiry';
+    sourceCounts[src] = (sourceCounts[src] || 0) + 1;
+  }
+  const sourceDist = Object.entries(sourceCounts)
+    .map(([source, count]) => ({ source, count }))
+    .sort((a, b) => b.count - a.count);
+
+  const riskDist = [
+    { risk: 'Low', count: leads.filter(l => l.opportunityRiskLevel === 'Low').length, color: '#10b981' },
+    { risk: 'Medium', count: leads.filter(l => (l.opportunityRiskLevel || 'Medium') === 'Medium').length, color: '#f59e0b' },
+    { risk: 'High', count: leads.filter(l => l.opportunityRiskLevel === 'High').length, color: '#f97316' },
+    { risk: 'Critical', count: leads.filter(l => l.opportunityRiskLevel === 'Critical').length, color: '#ef4444' },
+  ];
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
+    <div className="space-y-6 mt-6">
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       {/* Territory Performance */}
       <div className="lg:col-span-1 bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
         <h3 className="font-bold text-slate-800 text-sm mb-1">Territory Performance</h3>
@@ -108,6 +125,69 @@ export default function AnalyticsSection({ leads }) {
           <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-red-500 inline-block"/>High</span>
         </div>
       </div>
+    </div>
+
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {/* Lead Source Distribution */}
+      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
+        <h3 className="font-bold text-slate-800 text-sm mb-1">Lead Source Distribution</h3>
+        <p className="text-slate-400 text-xs mb-4">Multichannel Capture Breakdown</p>
+        <div className="space-y-2.5">
+          {sourceDist.map((item) => (
+            <div key={item.source}>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-slate-600">{item.source}</span>
+                <span className="font-semibold text-[#0F2942]">{item.count}</span>
+              </div>
+              <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#0F2942] rounded-full"
+                  style={{ width: `${(item.count / totalLeads) * 100}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Conversion Risk & Stalled Overview */}
+      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6">
+        <h3 className="font-bold text-slate-800 text-sm mb-1">Opportunity Risk &amp; Conversion Distribution</h3>
+        <p className="text-slate-400 text-xs mb-4">
+          Heuristic risk segmentation · {leads.filter(l => Boolean(l.stalledReason)).length} stalled
+        </p>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+          {riskDist.map((r) => (
+            <div key={r.risk} className="bg-slate-50 border border-slate-100 rounded-xl p-3 text-center">
+              <p className="text-[11px] text-slate-500">{r.risk} Risk</p>
+              <p className="text-xl font-bold mt-0.5" style={{ color: r.color }}>
+                {r.count}
+              </p>
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-3 gap-2 text-center text-xs">
+          <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-2">
+            <p className="text-emerald-700">High (70-95%)</p>
+            <p className="font-bold text-emerald-800">
+              {leads.filter(l => (l.conversionLikelihood ?? 0) >= 70).length}
+            </p>
+          </div>
+          <div className="bg-sky-50 border border-sky-100 rounded-lg p-2">
+            <p className="text-sky-700">Moderate (45-69%)</p>
+            <p className="font-bold text-sky-800">
+              {leads.filter(l => (l.conversionLikelihood ?? 0) >= 45 && (l.conversionLikelihood ?? 0) < 70).length}
+            </p>
+          </div>
+          <div className="bg-amber-50 border border-amber-100 rounded-lg p-2">
+            <p className="text-amber-700">At-Risk (&lt;45%)</p>
+            <p className="font-bold text-amber-800">
+              {leads.filter(l => (l.conversionLikelihood ?? 0) < 45).length}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
     </div>
   );
 }

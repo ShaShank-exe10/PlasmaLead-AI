@@ -1,7 +1,101 @@
 import json
 from pathlib import Path
+import re
 import sqlite3
-from typing import Iterator
+from typing import Any, Iterable, Optional, Sequence
+
+
+class _CompatRow(dict):
+    """Dict row that also supports integer indexing (e.g. row[0]) like sqlite3.Row."""
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+def _compat_row_factory(cursor: Any):
+    cols = [d.name for d in cursor.description] if cursor.description else []
+
+    def make_row(values: Sequence[Any]) -> _CompatRow:
+        return _CompatRow(zip(cols, values))
+
+    return make_row
+
+
+def _translate_sql_to_postgres(sql: str) -> str:
+    """Translate SQLite-style SQL statements into PostgreSQL-compatible SQL."""
+    out = sql.replace("MAX(0, active_leads - 1)", "GREATEST(0, active_leads - 1)")
+    if re.search(r"INSERT\s+OR\s+IGNORE\s+INTO\s+notifications\b", out, flags=re.IGNORECASE):
+        out = re.sub(
+            r"INSERT\s+OR\s+IGNORE\s+INTO",
+            "INSERT INTO",
+            out,
+            flags=re.IGNORECASE,
+        )
+        out = out.rstrip().rstrip(";") + " ON CONFLICT (lead_id, rep_id, event_type) DO NOTHING"
+
+    # Replace ? parameter placeholders with %s outside single-quoted string literals
+    parts: list[str] = []
+    in_quote = False
+    i = 0
+    while i < len(out):
+        ch = out[i]
+        if ch == "'":
+            parts.append(ch)
+            if in_quote and i + 1 < len(out) and out[i + 1] == "'":
+                parts.append("'")
+                i += 2
+                continue
+            in_quote = not in_quote
+        elif ch == "?" and not in_quote:
+            parts.append("%s")
+        else:
+            parts.append(ch)
+        i += 1
+    return "".join(parts)
+
+
+class PostgresCompatConnection:
+    """Thin psycopg connection wrapper matching sqlite3.Connection API used in PharmaLead AI."""
+
+    is_postgres = True
+
+    def __init__(self, dsn: str):
+        import psycopg
+
+        self._conn = psycopg.connect(dsn, row_factory=_compat_row_factory)
+
+    def execute(self, sql: str, params: Optional[Sequence[Any]] = None):
+        pg_sql = _translate_sql_to_postgres(sql)
+        cur = self._conn.cursor()
+        cur.execute(pg_sql, tuple(params) if params is not None else None)
+        return cur
+
+    def executemany(self, sql: str, seq_of_params: Iterable[Sequence[Any]]):
+        pg_sql = _translate_sql_to_postgres(sql)
+        cur = self._conn.cursor()
+        cur.executemany(pg_sql, seq_of_params)
+        return cur
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if exc_type is not None:
+            self._conn.rollback()
+        else:
+            self._conn.commit()
+        return False
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
 
 
 def get_connection(db_path: str) -> sqlite3.Connection:
@@ -10,6 +104,123 @@ def get_connection(db_path: str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
+
+
+def get_postgres_connection(dsn: str) -> PostgresCompatConnection:
+    return PostgresCompatConnection(dsn)
+
+
+def get_connection_for_settings(settings: Any):
+    if getattr(settings, "postgres_enabled", False):
+        dsn = settings.database_url or settings.database_url_unpooled
+        return get_postgres_connection(dsn)
+    return get_connection(settings.database_path)
+
+
+def _init_postgres_schema(dsn: str) -> None:
+    conn = get_postgres_connection(dsn)
+    try:
+        ddl_statements = [
+            """
+            CREATE TABLE IF NOT EXISTS sales_reps (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                territory TEXT NOT NULL,
+                specialty_json TEXT NOT NULL,
+                active_leads INTEGER NOT NULL DEFAULT 0,
+                avatar TEXT NOT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS leads (
+                id TEXT PRIMARY KEY,
+                org_name TEXT NOT NULL,
+                org_type TEXT NOT NULL,
+                therapeutic_area TEXT NOT NULL,
+                product_interest TEXT NOT NULL DEFAULT '',
+                order_potential TEXT NOT NULL,
+                intent TEXT NOT NULL,
+                territory TEXT NOT NULL,
+                email TEXT NOT NULL,
+                phone TEXT NOT NULL DEFAULT '',
+                ai_score INTEGER NOT NULL,
+                assigned_rep_id TEXT REFERENCES sales_reps(id),
+                status TEXT NOT NULL,
+                approval_status TEXT NOT NULL DEFAULT 'Pending Approval',
+                ai_reason TEXT NOT NULL,
+                submitted_at TEXT NOT NULL,
+                follow_up_date TEXT,
+                last_activity_at TEXT NOT NULL,
+                consent INTEGER NOT NULL DEFAULT 0,
+                score_breakdown_json TEXT NOT NULL,
+                lead_source TEXT NOT NULL DEFAULT 'Website Enquiry',
+                assignment_reasoning TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT ''
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS notifications (
+                id TEXT PRIMARY KEY,
+                rep_id TEXT NOT NULL REFERENCES sales_reps(id),
+                lead_id TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+                event_type TEXT NOT NULL,
+                message TEXT NOT NULL,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                UNIQUE(lead_id, rep_id, event_type)
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS interactions (
+                id TEXT PRIMARY KEY,
+                lead_id TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+                rep_id TEXT REFERENCES sales_reps(id),
+                channel TEXT NOT NULL,
+                notes TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id TEXT PRIMARY KEY,
+                entity_type TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                action TEXT NOT NULL,
+                details TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS import_batches (
+                id TEXT PRIMARY KEY,
+                filename TEXT NOT NULL,
+                lead_source TEXT NOT NULL,
+                total_rows INTEGER NOT NULL,
+                imported_count INTEGER NOT NULL,
+                skipped_duplicates INTEGER NOT NULL,
+                error_count INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """,
+            "ALTER TABLE leads ADD COLUMN IF NOT EXISTS lead_source TEXT NOT NULL DEFAULT 'Website Enquiry';",
+            "ALTER TABLE leads ADD COLUMN IF NOT EXISTS assignment_reasoning TEXT NOT NULL DEFAULT '';",
+            "ALTER TABLE leads ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT '';",
+        ]
+        with conn:
+            for stmt in ddl_statements:
+                conn.execute(stmt)
+        seed_db(conn)
+    finally:
+        conn.close()
+
+
+def init_db_for_settings(settings: Any) -> None:
+    if getattr(settings, "postgres_enabled", False):
+        # Prefer unpooled direct connection for schema initialization/migrations
+        dsn = settings.database_url_unpooled or settings.database_url
+        _init_postgres_schema(dsn)
+        return
+    init_db(settings.database_path)
 
 
 def init_db(db_path: str) -> None:
@@ -78,6 +289,17 @@ def init_db(db_path: str) -> None:
                     details TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS import_batches (
+                    id TEXT PRIMARY KEY,
+                    filename TEXT NOT NULL,
+                    lead_source TEXT NOT NULL,
+                    total_rows INTEGER NOT NULL,
+                    imported_count INTEGER NOT NULL,
+                    skipped_duplicates INTEGER NOT NULL,
+                    error_count INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             # Additive column migration guard for existing databases
@@ -95,12 +317,24 @@ def init_db(db_path: str) -> None:
                 conn.execute(
                     "ALTER TABLE leads ADD COLUMN last_activity_at TEXT NOT NULL DEFAULT '2026-11-28T09:00:00Z'"
                 )
+            if "lead_source" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE leads ADD COLUMN lead_source TEXT NOT NULL DEFAULT 'Website Enquiry'"
+                )
+            if "assignment_reasoning" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE leads ADD COLUMN assignment_reasoning TEXT NOT NULL DEFAULT ''"
+                )
+            if "notes" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE leads ADD COLUMN notes TEXT NOT NULL DEFAULT ''"
+                )
         seed_db(conn)
     finally:
         conn.close()
 
 
-def seed_db(conn: sqlite3.Connection) -> None:
+def seed_db(conn: Any) -> None:
     rep_count = conn.execute("SELECT COUNT(*) FROM sales_reps").fetchone()[0]
     if rep_count == 0:
         reps = [

@@ -15,6 +15,8 @@ class LeadCreate(BaseModel):
     consent: bool = False
     followUpDate: Optional[str] = None
     allowDuplicate: bool = False
+    leadSource: str = Field(default="Website Enquiry", min_length=2, max_length=80)
+    notes: Optional[str] = Field(default="", max_length=1000)
 
 
 class LeadUpdate(BaseModel):
@@ -22,6 +24,22 @@ class LeadUpdate(BaseModel):
     consent: Optional[bool] = None
     followUpDate: Optional[str] = None
     productInterest: Optional[str] = None
+    assignedRepId: Optional[str] = None
+    leadSource: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ReassignRequest(BaseModel):
+    repId: str = Field(..., min_length=1, max_length=60)
+    reason: Optional[str] = Field(default="", max_length=300)
+
+
+class CsvImportRequest(BaseModel):
+    filename: str = Field(default="leads_import.csv", min_length=1, max_length=160)
+    csvContent: str = Field(..., min_length=5, max_length=500000)
+    defaultLeadSource: str = Field(default="CSV Import", min_length=2, max_length=80)
+    previewOnly: bool = True
+    allowDuplicates: bool = False
 
 
 class LeadOut(BaseModel):
@@ -72,6 +90,14 @@ class LeadBriefResponse(BaseModel):
     summary: str
     supportingFacts: List[str]
     nextBestAction: str
+    recommendedAction: str = ""
+    actionReason: str = ""
+    recommendedChannel: str = ""
+    suggestedFollowUpDate: Optional[str] = None
+    priorityLevel: str = "Medium"
+    assignedRepName: Optional[str] = None
+    opportunityContext: str = ""
+    complianceRestrictions: List[str] = Field(default_factory=list)
     emailDraft: Optional[str] = None
     contactAllowed: bool
     allowedChannels: List[str]

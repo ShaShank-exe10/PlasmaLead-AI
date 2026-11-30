@@ -10,6 +10,14 @@ const ORG_TYPES = ['Hospital', 'Clinic', 'Diagnostic Lab', 'Distributor', 'HCP']
 const ORDER_POTENTIALS = ['< ₹5L/month', '₹5L–15L/month', '₹15L–25L/month', '₹25L+/month'];
 const INTENTS = ['Product Inquiry', 'Demo Request', 'Bulk Quotation'];
 const TERRITORIES = ['Bengaluru', 'Mumbai', 'Delhi NCR', 'Hyderabad', 'Chennai'];
+const LEAD_SOURCES = [
+  'Website Enquiry',
+  'Conference & Exhibition',
+  'Marketing Campaign',
+  'Distributor Referral',
+  'Manual Executive Entry',
+  'AI Text Extraction',
+];
 
 const SAMPLE_INQUIRY_TEXT =
   'Event Registration: Narayana Health Hospitals in Bengaluru is seeking a bulk quotation for OncoPrime-X (Oncology division) for Q1 hospital formulary procurement.';
@@ -59,6 +67,7 @@ export default function LeadForm({ prefill, reps = SALES_REPS, onLeadCreated }) 
     territory: '',
     email: '',
     phone: '',
+    leadSource: 'Website Enquiry',
     consent: false,
   });
 
@@ -496,16 +505,26 @@ export default function LeadForm({ prefill, reps = SALES_REPS, onLeadCreated }) 
                 </Field>
               </div>
 
-              <Field label="Contact Email" required>
-                <input
-                  type="email"
-                  value={form.email}
-                  onChange={(e) => set('email', e.target.value)}
-                  placeholder="procurement@hospital.example.com"
-                  className={inputCls}
-                />
-                {errors.email && <p className="text-red-500 text-xs mt-1">{errors.email}</p>}
-              </Field>
+              <div className="grid sm:grid-cols-2 gap-5">
+                <Field label="Contact Email" required>
+                  <input
+                    type="email"
+                    value={form.email}
+                    onChange={(e) => set('email', e.target.value)}
+                    placeholder="procurement@hospital.example.com"
+                    className={inputCls}
+                  />
+                  {errors.email && <p className="text-red-500 text-xs mt-1">{errors.email}</p>}
+                </Field>
+                <Field label="Lead Source">
+                  <SelectField
+                    value={form.leadSource}
+                    onChange={(v) => set('leadSource', v || 'Website Enquiry')}
+                    options={LEAD_SOURCES}
+                    placeholder="Website Enquiry"
+                  />
+                </Field>
+              </div>
 
               <label
                 className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition-colors ${

@@ -14,6 +14,9 @@ from app.main import app
 def client(tmp_path: Path, monkeypatch):
     reset_ai_caches()
     db_file = tmp_path / "test_pharmalead.db"
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("DATABASE_URL_UNPOOLED", "")
+    monkeypatch.setenv("DB_PROVIDER", "sqlite")
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
     monkeypatch.setenv("AI_PROVIDER", "offline")
     monkeypatch.setenv("OPENROUTER_API_KEY", "")
@@ -60,9 +63,11 @@ def test_executive_auth_and_authorization(client: TestClient, monkeypatch):
     token = good.json()["token"]
     assert token
 
-    # Demo login respects ENABLE_DEMO_LOGIN=false
-    monkeypatch.setenv("ENABLE_DEMO_LOGIN", "false")
+    # Demo login is disabled by default (403) and enabled only when ENABLE_DEMO_LOGIN=true
+    monkeypatch.delenv("ENABLE_DEMO_LOGIN", raising=False)
     assert client.post("/api/auth/demo-login").status_code == 403
+    monkeypatch.setenv("ENABLE_DEMO_LOGIN", "true")
+    assert client.post("/api/auth/demo-login").status_code == 200
 
 
 def test_offline_startup_no_key_and_no_secret_leak(client: TestClient):
@@ -339,4 +344,136 @@ def test_openrouter_lead_brief_policy_and_fallback(client: TestClient, auth_head
         assert res_fb.status_code == 200
         assert res_fb.json()["provider"] == "offline"
         assert "timed out" in (res_fb.json()["fallbackReason"] or "").lower()
+
+
+def test_conversion_likelihood_boundaries_and_missing_history(client: TestClient, auth_headers: dict):
+    from app.domain import estimate_conversion_likelihood
+
+    # Low boundary with missing consent, overdue, no interactions
+    low_est = estimate_conversion_likelihood(
+        {
+            "aiScore": 20,
+            "intent": "Product Inquiry",
+            "orderPotential": "< ₹5L/month",
+            "status": "Pending",
+            "approvalStatus": "Pending Approval",
+            "consent": False,
+            "daysSinceLastActivity": 12,
+            "isOverdue": True,
+            "stalledReason": "Overdue follow-up",
+        },
+        interaction_count=0,
+    )
+    assert low_est["isHeuristicEstimate"] is True
+    assert 5 <= low_est["conversionLikelihood"] <= 95
+    assert low_est["opportunityRiskLevel"] in ("High", "Critical")
+    assert len(low_est["negativeFactors"]) >= 2
+
+    # High boundary with accepted stage, bulk quotation, interactions, consent, approval
+    high_est = estimate_conversion_likelihood(
+        {
+            "aiScore": 98,
+            "intent": "Bulk Quotation",
+            "orderPotential": "₹25L+/month",
+            "status": "Accepted",
+            "approvalStatus": "Approved",
+            "consent": True,
+            "daysSinceLastActivity": 0,
+            "isOverdue": False,
+            "stalledReason": None,
+        },
+        interaction_count=4,
+    )
+    assert high_est["conversionLikelihood"] <= 95
+    assert high_est["opportunityRiskLevel"] == "Low"
+    assert len(high_est["positiveFactors"]) >= 3
+
+    # Verify serialized lead exposes conversion fields & score explanations
+    leads = client.get("/api/leads", headers=auth_headers).json()
+    assert all("conversionLikelihood" in l and "scoreExplanations" in l for l in leads)
+
+
+def test_rep_recommendation_and_executive_reassignment(client: TestClient, auth_headers: dict):
+    rec_res = client.get("/api/leads/l1/recommendation", headers=auth_headers)
+    assert rec_res.status_code == 200
+    rec = rec_res.json()
+    assert rec["recommendedRep"]["id"] == "r1"
+    assert rec["matchScore"] >= 70
+    assert len(rec["matchingFactors"]) >= 1
+    assert len(rec["alternativeReps"]) >= 1
+
+    # Reassign l1 to r3 and verify persistence + audit log
+    reas_res = client.post(
+        "/api/leads/l1/reassign",
+        json={"repId": "r3", "reason": "Balancing Bengaluru oncology load"},
+        headers=auth_headers,
+    )
+    assert reas_res.status_code == 200
+    assert reas_res.json()["assignedRepId"] == "r3"
+    assert "Balancing Bengaluru" in reas_res.json()["assignmentReasoning"]
+
+
+def test_csv_validation_preview_import_and_lead_source(client: TestClient, auth_headers: dict):
+    # Unauthorized import blocked
+    assert client.post("/api/leads/import-csv", json={"filename": "a.csv", "csvContent": "a,b\n1,2"}).status_code == 401
+
+    # Missing required columns -> 400
+    bad_cols = client.post(
+        "/api/leads/import-csv",
+        json={"filename": "bad.csv", "csvContent": "orgName,email\nTest,a@b.com"},
+        headers=auth_headers,
+    )
+    assert bad_cols.status_code == 400
+
+    # Valid + duplicate + row-level error in one CSV
+    csv_text = (
+        "orgName,orgType,therapeuticArea,productInterest,orderPotential,intent,territory,email,phone,consent,leadSource\n"
+        "\"[SYNTHETIC] New Horizon Hospital\",Hospital,Oncology,OncoPrime-X,₹25L+/month,Bulk Quotation,Bengaluru,newhorizon@example.in,9800112233,true,Conference & Exhibition\n"
+        "\"Apollo Hospitals Bengaluru\",Hospital,Oncology,OncoPrime-X,₹25L+/month,Bulk Quotation,Bengaluru,dup@example.in,9800112233,true,CSV Import\n"
+        "\"Broken Email Clinic\",Clinic,Vaccines,RotaGuard-V,< ₹5L/month,Product Inquiry,Chennai,not-an-email,9800112233,true,CSV Import\n"
+    )
+    with patch("app.ai_service._call_openrouter_json") as mock_or:
+        prev = client.post(
+            "/api/leads/import-csv",
+            json={"filename": "batch.csv", "csvContent": csv_text, "previewOnly": True},
+            headers=auth_headers,
+        )
+        assert prev.status_code == 200
+        pdata = prev.json()
+        assert pdata["validCount"] == 1
+        assert pdata["skippedDuplicates"] == 1
+        assert pdata["errorCount"] == 1
+        assert mock_or.call_count == 0  # Bulk import MUST NOT call OpenRouter
+
+        committed = client.post(
+            "/api/leads/import-csv",
+            json={"filename": "batch.csv", "csvContent": csv_text, "previewOnly": False},
+            headers=auth_headers,
+        )
+        assert committed.status_code == 200
+        cdata = committed.json()
+        assert cdata["importedCount"] == 1
+        assert cdata["importedLeads"][0]["leadSource"] == "Conference & Exhibition"
+
+
+def test_stalled_notification_idempotency_and_structured_nba(client: TestClient, auth_headers: dict):
+    # First analytics call syncs stalled notification for l3 (overdue)
+    a1 = client.get("/api/analytics", headers=auth_headers)
+    assert a1.status_code == 200
+    assert a1.json()["kpis"]["stalledOpportunities"] >= 1
+    assert "sourceDistribution" in a1.json()
+    assert "riskDistribution" in a1.json()
+
+    # Second analytics call must not create duplicate STALLED_OPPORTUNITY notifications
+    client.get("/api/analytics", headers=auth_headers)
+    notifs = client.get("/api/notifications", headers=auth_headers).json()
+    l3_stalled = [n for n in notifs if n["leadId"] == "l3" and n["eventType"] == "STALLED_OPPORTUNITY"]
+    assert len(l3_stalled) == 1
+
+    # Structured NBA respects consent block on l5
+    brief_l5 = client.post("/api/leads/l5/brief", headers=auth_headers).json()
+    assert brief_l5["recommendedAction"] == "Obtain customer consent"
+    assert brief_l5["recommendedChannel"] == "Internal Review Only"
+    assert brief_l5["contactAllowed"] is False
+    assert len(brief_l5["complianceRestrictions"]) >= 1
 

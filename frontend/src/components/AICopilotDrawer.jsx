@@ -56,6 +56,9 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
   const [channel, setChannel] = useState('Email');
   const [interactionMsg, setInteractionMsg] = useState('');
   const [interactionErr, setInteractionErr] = useState('');
+  const [repRec, setRepRec] = useState(null);
+  const [reassignRepId, setReassignRepId] = useState('');
+  const [reassigning, setReassigning] = useState(false);
 
   const rep = reps.find((r) => r.id === lead?.assignedRepId);
 
@@ -75,6 +78,7 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
   useEffect(() => {
     if (!lead) {
       setBrief(null);
+      setRepRec(null);
       setApprovedOutreach(false);
       setInteractionMsg('');
       setInteractionErr('');
@@ -82,8 +86,26 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
     }
     setInteractionMsg('');
     setInteractionErr('');
+    setReassignRepId(lead.assignedRepId || '');
     generateBrief(lead.id);
+    api
+      .getLeadRecommendation(lead.id)
+      .then((rec) => setRepRec(rec))
+      .catch(() => setRepRec(null));
   }, [lead, generateBrief]);
+
+  const handleReassign = async () => {
+    if (!lead || !reassignRepId || reassignRepId === lead.assignedRepId) return;
+    setReassigning(true);
+    try {
+      await api.reassignLead(lead.id, reassignRepId, 'Executive reassignment via AI Copilot');
+      if (onInteractionRecorded) await onInteractionRecorded();
+    } catch (err) {
+      setInteractionErr(err.message || 'Could not reassign representative.');
+    } finally {
+      setReassigning(false);
+    }
+  };
 
   const handleCopy = () => {
     if (!brief?.emailDraft) return;
@@ -292,6 +314,67 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
                 ) : null}
               </div>
 
+              {/* Conversion Likelihood (Bounded Heuristic) */}
+              <div className="bg-slate-50 border border-slate-100 rounded-xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-600 uppercase tracking-widest">
+                      Conversion Likelihood
+                    </h4>
+                    <p className="text-[10px] text-slate-400">
+                      {lead.methodologyLabel || 'Bounded Heuristic Estimate (Non-Statistical)'}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-xl font-bold text-[#0F2942]">
+                      {lead.conversionLikelihood ?? 50}%
+                    </span>
+                    <span className="block text-[10px] font-semibold text-slate-500">
+                      {lead.opportunityRiskLevel || 'Medium'} Risk
+                    </span>
+                  </div>
+                </div>
+                {lead.explanation && (
+                  <p className="text-xs text-slate-600 leading-relaxed">{lead.explanation}</p>
+                )}
+                {lead.positiveFactors?.length > 0 && (
+                  <div className="text-[11px] text-emerald-700 space-y-0.5">
+                    {lead.positiveFactors.map((f, idx) => (
+                      <p key={idx}>+ {f}</p>
+                    ))}
+                  </div>
+                )}
+                {lead.negativeFactors?.length > 0 && (
+                  <div className="text-[11px] text-amber-700 space-y-0.5">
+                    {lead.negativeFactors.map((f, idx) => (
+                      <p key={idx}>− {f}</p>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Stalled Opportunity Recovery */}
+              {lead.stalledReason && (
+                <div className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-red-800 uppercase tracking-wide">
+                      Stalled Opportunity ({lead.recoveryPriority || 'High'} Priority)
+                    </h4>
+                    <span className="text-[10px] font-semibold text-red-700">
+                      {lead.stalledCategory || 'At Risk'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-red-700">{lead.stalledReason}</p>
+                  {lead.recoveryActions?.length > 0 && (
+                    <ul className="list-disc pl-4 text-[11px] text-red-800 space-y-0.5">
+                      {lead.recoveryActions.map((a, i) => (
+                        <li key={i}>{a}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
               {/* Score Breakdown */}
               <div>
                 <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3">
@@ -299,49 +382,104 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
                 </h4>
                 <div className="space-y-3">
                   {SCORE_PARAMS.map((p, i) => (
-                    <ScoreBar
-                      key={p.key}
-                      label={p.label}
-                      score={lead.scoreBreakdown?.[p.key] || 0}
-                      max={p.max}
-                      index={i}
-                    />
+                    <div key={p.key} title={lead.scoreExplanations?.[p.key] || ''}>
+                      <ScoreBar
+                        label={p.label}
+                        score={lead.scoreBreakdown?.[p.key] || 0}
+                        max={p.max}
+                        index={i}
+                      />
+                    </div>
                   ))}
                 </div>
               </div>
 
-              {/* Rep Assignment */}
+              {/* Rep Assignment & Explainability */}
               {rep && (
                 <div>
                   <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3">
                     Assigned Territory Rep ({lead.approvalStatus || 'Pending Approval'})
                   </h4>
-                  <div className="bg-slate-50 rounded-xl p-4 flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-full bg-[#0F2942] text-white text-sm font-bold flex items-center justify-center shrink-0">
-                      {rep.avatar}
+                  <div className="bg-slate-50 rounded-xl p-4 space-y-3">
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-full bg-[#0F2942] text-white text-sm font-bold flex items-center justify-center shrink-0">
+                        {rep.avatar}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-800 text-sm">{rep.name}</p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Territory: <strong>{rep.territory}</strong> · Specialties:{' '}
+                          <strong>{rep.specialty.join(', ')}</strong>
+                        </p>
+                        {(repRec?.assignmentReasoning || lead.assignmentReasoning) && (
+                          <p className="text-[11px] text-slate-600 mt-1.5 leading-relaxed">
+                            {repRec?.assignmentReasoning || lead.assignmentReasoning}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                    <div>
-                      <p className="font-semibold text-slate-800 text-sm">{rep.name}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Territory: <strong>{rep.territory}</strong>
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Specialties: <strong>{rep.specialty.join(', ')}</strong>
-                      </p>
+                    <div className="flex items-center gap-2 pt-2 border-t border-slate-200/70">
+                      <select
+                        value={reassignRepId}
+                        onChange={(e) => setReassignRepId(e.target.value)}
+                        aria-label="Reassign representative"
+                        className="flex-1 text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white text-slate-700"
+                      >
+                        {reps.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name} ({r.territory} · {r.activeLeads} active)
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={reassigning || !reassignRepId || reassignRepId === lead.assignedRepId}
+                        onClick={handleReassign}
+                        className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-50 text-[#0F2942] text-xs font-semibold rounded-lg"
+                      >
+                        {reassigning ? 'Saving...' : 'Reassign'}
+                      </button>
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* Next Best Action */}
+              {/* Structured Next Best Action */}
               {brief && (
                 <div>
                   <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3">
                     Next Best Action
                   </h4>
-                  <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 flex gap-3">
-                    <Lightning size={18} weight="fill" className="text-sky-500 shrink-0 mt-0.5" />
-                    <p className="text-sm text-sky-800">{brief.nextBestAction}</p>
+                  <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 space-y-2">
+                    <div className="flex items-start gap-2.5">
+                      <Lightning size={18} weight="fill" className="text-sky-500 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-[#0F2942]">
+                            {brief.recommendedAction || 'Recommended Action'}
+                          </span>
+                          {brief.priorityLevel && (
+                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-white border border-sky-200 text-sky-700">
+                              {brief.priorityLevel} Priority
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm text-sky-900">{brief.nextBestAction}</p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-sky-200/60 text-[11px] text-sky-800">
+                      <span>
+                        <strong>Channel:</strong> {brief.recommendedChannel || 'Internal Review'}
+                      </span>
+                      <span>
+                        <strong>Follow-up:</strong> {brief.suggestedFollowUpDate || 'TBD'}
+                      </span>
+                    </div>
+                    {brief.complianceRestrictions?.length > 0 && (
+                      <p className="text-[11px] text-slate-600">
+                        <strong>Compliance:</strong> {brief.complianceRestrictions.join(' · ')}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}

@@ -8,9 +8,18 @@ import {
   MagnifyingGlass,
   Warning,
   ShieldSlash,
+  UploadSimple,
 } from '@phosphor-icons/react';
 import { SALES_REPS } from '../data/sampleData';
 import AICopilotDrawer from './AICopilotDrawer';
+import CsvImportModal from './CsvImportModal';
+
+const RISK_COLORS = {
+  Low: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  Medium: 'bg-amber-50 text-amber-700 border-amber-200',
+  High: 'bg-orange-50 text-orange-700 border-orange-200',
+  Critical: 'bg-red-50 text-red-700 border-red-200',
+};
 
 const STATUS_COLORS = {
   'Hot Lead': 'bg-red-100 text-red-700',
@@ -49,7 +58,9 @@ export default function LeadQueueTable({
   const [sortDir, setSortDir] = useState('desc');
   const [search, setSearch] = useState('');
   const [stalledOnly, setStalledOnly] = useState(false);
+  const [riskFilter, setRiskFilter] = useState('All');
   const [copilotLead, setCopilotLead] = useState(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   const toggleSort = (key) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -63,9 +74,11 @@ export default function LeadQueueTable({
     .filter(
       (l) =>
         (!stalledOnly || Boolean(l.stalledReason)) &&
+        (riskFilter === 'All' || (l.opportunityRiskLevel || 'Medium') === riskFilter) &&
         (l.orgName.toLowerCase().includes(search.toLowerCase()) ||
           l.territory.toLowerCase().includes(search.toLowerCase()) ||
-          l.therapeuticArea.toLowerCase().includes(search.toLowerCase()))
+          l.therapeuticArea.toLowerCase().includes(search.toLowerCase()) ||
+          (l.leadSource || '').toLowerCase().includes(search.toLowerCase()))
     )
     .sort((a, b) => {
       const aVal = a[sortKey];
@@ -108,34 +121,62 @@ export default function LeadQueueTable({
         onClose={() => setCopilotLead(null)}
         onInteractionRecorded={onRefresh}
       />
+      <CsvImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={onRefresh}
+      />
 
-      <div className="flex flex-wrap items-center gap-3 mb-4">
-        <div className="relative flex-1 max-w-xs">
-          <MagnifyingGlass
-            size={14}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-          />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search leads..."
-            className="w-full pl-9 pr-4 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400 bg-white"
-          />
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div className="flex flex-wrap items-center gap-3 flex-1">
+          <div className="relative flex-1 min-w-[180px] max-w-xs">
+            <MagnifyingGlass
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+            />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search leads or source..."
+              className="w-full pl-9 pr-4 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-400 bg-white"
+            />
+          </div>
+          <select
+            value={riskFilter}
+            onChange={(e) => setRiskFilter(e.target.value)}
+            aria-label="Filter by opportunity risk"
+            className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-400"
+          >
+            <option value="All">All Risk Levels</option>
+            <option value="Low">Low Risk</option>
+            <option value="Medium">Medium Risk</option>
+            <option value="High">High Risk</option>
+            <option value="Critical">Critical Risk</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => setStalledOnly((s) => !s)}
+            className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+              stalledOnly
+                ? 'bg-red-50 border-red-200 text-red-700'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            {stalledOnly ? 'Showing Stalled / Overdue' : 'Filter Stalled / Overdue'}
+          </button>
+          <span className="text-sm text-slate-500">
+            {filtered.length} lead{filtered.length !== 1 ? 's' : ''}
+          </span>
         </div>
+
         <button
           type="button"
-          onClick={() => setStalledOnly((s) => !s)}
-          className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
-            stalledOnly
-              ? 'bg-red-50 border-red-200 text-red-700'
-              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-          }`}
+          onClick={() => setImportOpen(true)}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#0F2942] hover:bg-[#1a3a5c] text-white text-xs font-semibold rounded-lg transition-colors shadow-sm"
         >
-          {stalledOnly ? 'Showing Stalled / Overdue' : 'Filter Stalled / Overdue'}
+          <UploadSimple size={14} weight="bold" />
+          Import Leads
         </button>
-        <span className="text-sm text-slate-500">
-          {filtered.length} lead{filtered.length !== 1 ? 's' : ''}
-        </span>
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
@@ -147,6 +188,7 @@ export default function LeadQueueTable({
                 <Th col="therapeuticArea">Product & Follow-Up</Th>
                 <Th col="territory">Territory</Th>
                 <Th col="aiScore">AI Score</Th>
+                <Th col="conversionLikelihood">Conversion (Est.)</Th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
                   Assigned Rep
                 </th>
@@ -172,6 +214,9 @@ export default function LeadQueueTable({
                         <p className="text-xs text-slate-400">
                           {lead.orgType} · {lead.email}
                         </p>
+                        <span className="inline-block text-[10px] font-medium text-sky-700 bg-sky-50 border border-sky-100 px-1.5 py-0.5 rounded mt-1">
+                          {lead.leadSource || 'Website Enquiry'}
+                        </span>
                       </td>
                       <td className="px-4 py-3">
                         <span className="text-xs font-medium text-slate-700">
@@ -193,6 +238,23 @@ export default function LeadQueueTable({
                           <ScoreBadge score={lead.aiScore} />
                           <span className="text-[10px] text-slate-400 max-w-[140px] leading-tight line-clamp-2">
                             {lead.aiReason}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div
+                          className="flex flex-col gap-1"
+                          title={lead.methodologyLabel || 'Bounded Heuristic Estimate (Non-Statistical)'}
+                        >
+                          <span className="text-sm font-bold text-[#0F2942]">
+                            {lead.conversionLikelihood ?? 50}%
+                          </span>
+                          <span
+                            className={`inline-block w-fit text-[10px] font-semibold px-2 py-0.5 rounded border ${
+                              RISK_COLORS[lead.opportunityRiskLevel] || RISK_COLORS.Medium
+                            }`}
+                          >
+                            {lead.opportunityRiskLevel || 'Medium'} Risk
                           </span>
                         </div>
                       </td>

@@ -204,7 +204,12 @@ export default function App() {
                   </span>
                   <div className="flex items-center gap-2 text-xs text-emerald-600 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
                     <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse" />
-                    {health.backendOnline ? 'SQLite Live' : 'Local Preview'} · {leads.length} leads
+                    {health.backendOnline
+                      ? health.dbProvider === 'postgresql'
+                        ? 'Neon PostgreSQL Live'
+                        : 'SQLite Live'
+                      : 'Local Preview'}{' '}
+                    · {leads.length} leads
                   </div>
                   <button
                     onClick={handleExecutiveLogout}

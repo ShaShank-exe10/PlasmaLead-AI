@@ -40,6 +40,9 @@ class Settings:
     ollama_base_url: str
     ollama_model: str
     ollama_timeout_seconds: int
+    database_url: str
+    database_url_unpooled: str
+    db_provider: str
     database_path: str
     stalled_days_threshold: int
     executive_email: str
@@ -64,6 +67,12 @@ class Settings:
     def ollama_enabled(self) -> bool:
         return self.ai_provider == "ollama"
 
+    @property
+    def postgres_enabled(self) -> bool:
+        if self.db_provider == "sqlite":
+            return False
+        return bool(self.database_url or self.database_url_unpooled)
+
     def to_public_dict(self) -> dict:
         """Return safe configuration metadata without ever exposing credentials."""
         active_provider = (
@@ -80,6 +89,7 @@ class Settings:
         return {
             "aiProvider": active_provider,
             "configuredProvider": self.ai_provider,
+            "dbProvider": "postgresql" if self.postgres_enabled else "sqlite",
             "openrouterConfigured": bool(self.openrouter_api_key),
             "openrouterModel": self.openrouter_model,
             "openrouterTimeoutSeconds": self.openrouter_timeout_seconds,
@@ -149,11 +159,15 @@ def get_settings() -> Settings:
         stalled_days = 7
     stalled_days = max(1, min(stalled_days, 90))
 
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    database_url_unpooled = os.getenv("DATABASE_URL_UNPOOLED", "").strip()
+    raw_db_provider = os.getenv("DB_PROVIDER", "auto").strip().lower()
+    db_provider = raw_db_provider if raw_db_provider in ("auto", "postgresql", "sqlite") else "auto"
     db_path = os.getenv("DATABASE_PATH", str(BASE_DIR / "pharmalead.db")).strip()
     executive_email = os.getenv("EXECUTIVE_EMAIL", "executive@aetherisbiopharma.com").strip().lower()
     executive_password = os.getenv("EXECUTIVE_PASSWORD", "Aetheris@2026")
     auth_secret = os.getenv("AUTH_SECRET", "").strip() or _EPHEMERAL_AUTH_SECRET
-    enable_demo_login = os.getenv("ENABLE_DEMO_LOGIN", "true").strip().lower() in ("1", "true", "yes")
+    enable_demo_login = os.getenv("ENABLE_DEMO_LOGIN", "false").strip().lower() in ("1", "true", "yes")
     raw_cors = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
     cors_origins = tuple(o.strip() for o in raw_cors.split(",") if o.strip())
 
@@ -172,6 +186,9 @@ def get_settings() -> Settings:
         ollama_base_url=ollama_url,
         ollama_model=ollama_model,
         ollama_timeout_seconds=ollama_timeout,
+        database_url=database_url,
+        database_url_unpooled=database_url_unpooled,
+        db_provider=db_provider,
         database_path=db_path,
         stalled_days_threshold=stalled_days,
         executive_email=executive_email,

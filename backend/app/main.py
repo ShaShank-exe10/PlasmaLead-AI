@@ -1,27 +1,34 @@
 import base64
 from contextlib import asynccontextmanager
+import csv
 from datetime import datetime, timezone
 import hashlib
 import hmac
+import io
 import json
+import re
 import time
-from typing import Optional
+from typing import Dict, List, Optional
 import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 
 from .ai_service import extract_lead_from_text, generate_lead_brief, get_ai_usage_stats
 from .config import Settings, get_settings
-from .db import get_connection, init_db
+from .db import get_connection_for_settings, init_db_for_settings
 from .domain import (
     assign_rep,
     compute_ai_score,
+    compute_ai_score_explained,
     evaluate_outreach_policy,
     generate_ai_reason,
+    recommend_rep_assignment,
     serialize_lead,
 )
 from .schemas import (
+    CsvImportRequest,
     ExecutiveLoginRequest,
     ExtractRequest,
     ExtractionDraft,
@@ -29,6 +36,7 @@ from .schemas import (
     LeadBriefResponse,
     LeadCreate,
     LeadUpdate,
+    ReassignRequest,
 )
 
 
@@ -39,7 +47,7 @@ def _utc_now() -> str:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
-    init_db(settings.database_path)
+    init_db_for_settings(settings)
     yield
 
 
@@ -95,7 +103,7 @@ def require_executive(
 
 
 def get_db(settings: Settings = Depends(get_settings)):
-    conn = get_connection(settings.database_path)
+    conn = get_connection_for_settings(settings)
     try:
         yield conn
     finally:
@@ -123,17 +131,71 @@ def list_reps(conn=Depends(get_db), _exec=Depends(require_executive)):
     ]
 
 
+def _load_contexts(conn) -> tuple[Dict[str, int], Dict[str, int]]:
+    int_rows = conn.execute(
+        "SELECT lead_id, COUNT(*) AS cnt FROM interactions GROUP BY lead_id"
+    ).fetchall()
+    interaction_counts = {r["lead_id"]: r["cnt"] for r in int_rows}
+    rep_rows = conn.execute("SELECT id, active_leads FROM sales_reps").fetchall()
+    rep_loads = {r["id"]: r["active_leads"] for r in rep_rows}
+    return interaction_counts, rep_loads
+
+
+def _serialize_all_leads(conn, settings: Settings, order_by: str = "ai_score DESC, submitted_at DESC") -> List[dict]:
+    rows = conn.execute(f"SELECT * FROM leads ORDER BY {order_by}").fetchall()
+    int_counts, rep_loads = _load_contexts(conn)
+    return [
+        serialize_lead(
+            r,
+            stalled_days_threshold=settings.stalled_days_threshold,
+            interaction_count=int_counts.get(r["id"], 0),
+            rep_active_leads=rep_loads.get(r["assigned_rep_id"], 0),
+        )
+        for r in rows
+    ]
+
+
+def _sync_stalled_notifications(conn, leads: List[dict]) -> int:
+    """Create idempotent notifications for stalled opportunities without duplicates."""
+    now_iso = _utc_now()
+    created = 0
+    with conn:
+        for lead in leads:
+            if lead.get("stalledReason") and lead.get("assignedRepId"):
+                msg = (
+                    f"Stalled opportunity alert: {lead['orgName']} — {lead['stalledReason']} "
+                    f"({lead.get('recoveryPriority', 'Medium')} priority)."
+                )
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO notifications (
+                        id, rep_id, lead_id, event_type, message, is_read, created_at
+                    ) VALUES (?, ?, ?, 'STALLED_OPPORTUNITY', ?, 0, ?)
+                    """,
+                    (
+                        f"notif-{uuid.uuid4().hex[:8]}",
+                        lead["assignedRepId"],
+                        lead["id"],
+                        msg,
+                        now_iso,
+                    ),
+                )
+                created += cur.rowcount
+    return created
+
+
 @app.get("/api/leads")
 def list_leads(
     search: Optional[str] = Query(default=None),
     territory: Optional[str] = Query(default=None),
+    risk_level: Optional[str] = Query(default=None),
+    lead_source: Optional[str] = Query(default=None),
     stalled_only: bool = Query(default=False),
     conn=Depends(get_db),
     settings: Settings = Depends(get_settings),
     _exec=Depends(require_executive),
 ):
-    rows = conn.execute("SELECT * FROM leads ORDER BY ai_score DESC, submitted_at DESC").fetchall()
-    leads = [serialize_lead(r, settings.stalled_days_threshold) for r in rows]
+    leads = _serialize_all_leads(conn, settings)
 
     if search:
         q = search.lower().strip()
@@ -143,9 +205,14 @@ def list_leads(
             if q in l["orgName"].lower()
             or q in l["territory"].lower()
             or q in l["therapeuticArea"].lower()
+            or q in l.get("leadSource", "").lower()
         ]
     if territory:
         leads = [l for l in leads if l["territory"] == territory]
+    if risk_level:
+        leads = [l for l in leads if l.get("opportunityRiskLevel") == risk_level]
+    if lead_source:
+        leads = [l for l in leads if l.get("leadSource") == lead_source]
     if stalled_only:
         leads = [l for l in leads if l["stalledReason"] is not None]
 
@@ -179,10 +246,18 @@ def create_lead(
             )
 
     data = payload.model_dump()
-    score, breakdown = compute_ai_score(data)
+    score, breakdown, _ = compute_ai_score_explained(data)
     ai_reason = generate_ai_reason(data, score)
-    rep = assign_rep(conn, payload.territory, payload.therapeuticArea)
+    rep_rec = recommend_rep_assignment(
+        conn,
+        payload.territory,
+        payload.therapeuticArea,
+        product_interest=payload.productInterest or "",
+        org_name=payload.orgName.strip(),
+    )
+    rep = rep_rec.get("recommendedRepRow")
     rep_id = rep["id"] if rep else None
+    assignment_reasoning = rep_rec.get("assignmentReasoning", "")
 
     status = (
         "Hot Lead"
@@ -204,8 +279,8 @@ def create_lead(
                 order_potential, intent, territory, email, phone, ai_score,
                 assigned_rep_id, status, approval_status, ai_reason,
                 submitted_at, follow_up_date, last_activity_at, consent,
-                score_breakdown_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                score_breakdown_json, lead_source, assignment_reasoning, notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 lead_id,
@@ -228,6 +303,9 @@ def create_lead(
                 now_iso,
                 1 if payload.consent else 0,
                 json.dumps(breakdown),
+                payload.leadSource or "Website Enquiry",
+                assignment_reasoning,
+                payload.notes or "",
             ),
         )
         conn.execute(
@@ -237,7 +315,7 @@ def create_lead(
                 "lead",
                 lead_id,
                 "CREATED",
-                f"Score={score}; AssignedRep={rep_id}",
+                f"Score={score}; AssignedRep={rep_id}; Source={payload.leadSource}",
                 now_iso,
             ),
         )
@@ -344,6 +422,18 @@ def update_lead(
     if payload.productInterest is not None:
         updates.append("product_interest = ?")
         params.append(payload.productInterest)
+    if payload.leadSource is not None:
+        updates.append("lead_source = ?")
+        params.append(payload.leadSource)
+    if payload.notes is not None:
+        updates.append("notes = ?")
+        params.append(payload.notes)
+    if payload.assignedRepId is not None:
+        rep_row = conn.execute("SELECT id FROM sales_reps WHERE id = ?", (payload.assignedRepId,)).fetchone()
+        if not rep_row:
+            raise HTTPException(status_code=404, detail="Assigned representative not found")
+        updates.append("assigned_rep_id = ?")
+        params.append(payload.assignedRepId)
 
     if updates:
         updates.append("last_activity_at = ?")
@@ -427,14 +517,312 @@ async def ai_lead_brief(
     if not row:
         raise HTTPException(status_code=404, detail="Lead not found")
 
-    lead = serialize_lead(row, settings.stalled_days_threshold)
+    int_counts, rep_loads = _load_contexts(conn)
+    lead = serialize_lead(
+        row,
+        stalled_days_threshold=settings.stalled_days_threshold,
+        interaction_count=int_counts.get(row["id"], 0),
+        rep_active_leads=rep_loads.get(row["assigned_rep_id"], 0),
+    )
     rep = None
     if lead["assignedRepId"]:
         rep = conn.execute(
-            "SELECT name FROM sales_reps WHERE id = ?", (lead["assignedRepId"],)
+            "SELECT name, active_leads FROM sales_reps WHERE id = ?", (lead["assignedRepId"],)
         ).fetchone()
     policy = evaluate_outreach_policy(lead)
-    return await generate_lead_brief(lead, rep["name"] if rep else None, policy, settings)
+    return await generate_lead_brief(
+        lead,
+        rep["name"] if rep else None,
+        policy,
+        settings,
+        rep_active_leads=rep["active_leads"] if rep else 0,
+    )
+
+
+@app.get("/api/leads/{lead_id}/recommendation")
+def get_lead_recommendation(
+    lead_id: str,
+    conn=Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _exec=Depends(require_executive),
+):
+    row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    int_counts, rep_loads = _load_contexts(conn)
+    lead = serialize_lead(
+        row,
+        stalled_days_threshold=settings.stalled_days_threshold,
+        interaction_count=int_counts.get(row["id"], 0),
+        rep_active_leads=rep_loads.get(row["assigned_rep_id"], 0),
+    )
+    rec = recommend_rep_assignment(
+        conn,
+        lead["territory"],
+        lead["therapeuticArea"],
+        product_interest=lead.get("productInterest", ""),
+        org_name=lead["orgName"],
+        current_rep_id=lead.get("assignedRepId"),
+    )
+    return {
+        "leadId": lead_id,
+        "recommendedRep": rec["recommendedRep"],
+        "matchScore": rec["matchScore"],
+        "assignmentReasoning": rec["assignmentReasoning"],
+        "matchingFactors": rec["matchingFactors"],
+        "alternativeReps": rec["alternativeReps"],
+    }
+
+
+@app.post("/api/leads/{lead_id}/reassign")
+def reassign_lead(
+    lead_id: str,
+    payload: ReassignRequest,
+    conn=Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _exec=Depends(require_executive),
+):
+    lead = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    rep = conn.execute("SELECT * FROM sales_reps WHERE id = ?", (payload.repId,)).fetchone()
+    if not rep:
+        raise HTTPException(status_code=404, detail="Target sales representative not found")
+
+    old_rep_id = lead["assigned_rep_id"]
+    now_iso = _utc_now()
+    reason_text = payload.reason.strip() or f"Reassigned by executive to {rep['name']} ({rep['territory']})."
+    with conn:
+        conn.execute(
+            "UPDATE leads SET assigned_rep_id = ?, assignment_reasoning = ?, last_activity_at = ? WHERE id = ?",
+            (rep["id"], reason_text, now_iso, lead_id),
+        )
+        if old_rep_id != rep["id"]:
+            if old_rep_id:
+                conn.execute(
+                    "UPDATE sales_reps SET active_leads = MAX(0, active_leads - 1) WHERE id = ?",
+                    (old_rep_id,),
+                )
+            conn.execute(
+                "UPDATE sales_reps SET active_leads = active_leads + 1 WHERE id = ?",
+                (rep["id"],),
+            )
+        conn.execute(
+            "INSERT INTO audit_logs (id, entity_type, entity_id, action, details, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                f"aud-{uuid.uuid4().hex[:8]}",
+                "lead",
+                lead_id,
+                "REASSIGNED",
+                f"From={old_rep_id}; To={rep['id']}; Reason={reason_text}",
+                now_iso,
+            ),
+        )
+
+    updated = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    return serialize_lead(updated, settings.stalled_days_threshold)
+
+
+@app.get("/api/leads/import-template")
+def download_csv_template():
+    sample_csv = (
+        "orgName,orgType,therapeuticArea,productInterest,orderPotential,intent,territory,email,phone,consent,leadSource,followUpDate\n"
+        "\"[SYNTHETIC DEMO] Manipal Oncology Center\",Hospital,Oncology,OncoPrime-X,₹25L+/month,Bulk Quotation,Bengaluru,oncology.demo@example.in,9845011223,true,Conference & Exhibition,2026-12-05\n"
+        "\"[SYNTHETIC DEMO] Metro Care Diagnostics\",Diagnostic Lab,Diagnostics,RapidPath-CRP,₹5L–15L/month,Demo Request,Mumbai,labs.demo@example.in,9820199887,true,CSV Import,2026-12-06\n"
+    )
+    return PlainTextResponse(
+        content=sample_csv,
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=pharmalead_import_template.csv"},
+    )
+
+
+@app.post("/api/leads/import-csv")
+def import_leads_csv(
+    payload: CsvImportRequest,
+    conn=Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _exec=Depends(require_executive),
+):
+    if not payload.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Only .csv files are supported for bulk import.")
+
+    reader = csv.DictReader(io.StringIO(payload.csvContent.strip()))
+    required_cols = {"orgName", "orgType", "therapeuticArea", "orderPotential", "intent", "territory", "email"}
+    if not reader.fieldnames or not required_cols.issubset(set(f.strip() for f in reader.fieldnames if f)):
+        missing = sorted(required_cols - set(reader.fieldnames or []))
+        raise HTTPException(
+            status_code=400,
+            detail=f"CSV is missing required column(s): {', '.join(missing)}",
+        )
+
+    existing_orgs = {
+        r["org_name"].strip().lower()
+        for r in conn.execute("SELECT org_name FROM leads").fetchall()
+    }
+    seen_in_file = set()
+
+    preview_rows: List[dict] = []
+    errors: List[dict] = []
+    duplicates: List[dict] = []
+    imported_leads: List[dict] = []
+    email_re = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    total_rows = 0
+
+    for idx, raw_row in enumerate(reader, start=2):
+        total_rows += 1
+        row = {k.strip(): (v or "").strip() for k, v in raw_row.items() if k}
+        missing_vals = [col for col in required_cols if not row.get(col)]
+        if missing_vals:
+            errors.append({"row": idx, "orgName": row.get("orgName", ""), "error": f"Missing required field(s): {', '.join(sorted(missing_vals))}"})
+            continue
+
+        if not email_re.match(row["email"]):
+            errors.append({"row": idx, "orgName": row["orgName"], "error": f"Invalid email format: {row['email']}"})
+            continue
+
+        consent_raw = row.get("consent", "false").lower()
+        consent_val = consent_raw in ("1", "true", "yes", "y")
+        org_key = row["orgName"].lower()
+        is_dup = org_key in existing_orgs or org_key in seen_in_file
+        if is_dup and not payload.allowDuplicates:
+            duplicates.append({"row": idx, "orgName": row["orgName"], "reason": "Organization already exists in CRM or earlier in CSV"})
+            continue
+
+        seen_in_file.add(org_key)
+        lead_source = row.get("leadSource") or payload.defaultLeadSource or "CSV Import"
+        lead_data = {
+            "orgName": row["orgName"],
+            "orgType": row["orgType"],
+            "therapeuticArea": row["therapeuticArea"],
+            "productInterest": row.get("productInterest", ""),
+            "orderPotential": row["orderPotential"],
+            "intent": row["intent"],
+            "territory": row["territory"],
+            "email": row["email"],
+            "phone": row.get("phone", ""),
+            "consent": consent_val,
+            "leadSource": lead_source,
+            "followUpDate": row.get("followUpDate") or None,
+        }
+        # Deterministic scoring & rep matching ONLY (zero OpenRouter calls during bulk import)
+        score, breakdown, _ = compute_ai_score_explained(lead_data)
+        ai_reason = generate_ai_reason(lead_data, score)
+        rep_rec = recommend_rep_assignment(
+            conn,
+            lead_data["territory"],
+            lead_data["therapeuticArea"],
+            product_interest=lead_data["productInterest"],
+            org_name=lead_data["orgName"],
+        )
+        rep = rep_rec.get("recommendedRepRow")
+        rep_id = rep["id"] if rep else None
+
+        status = (
+            "Hot Lead" if score >= 80
+            else "Qualified" if score >= 65
+            else "In Review" if score >= 50
+            else "Pending"
+        )
+        preview_item = {
+            "row": idx,
+            **lead_data,
+            "aiScore": score,
+            "status": status,
+            "assignedRepId": rep_id,
+            "assignedRepName": rep["name"] if rep else "Unassigned",
+            "assignmentReasoning": rep_rec.get("assignmentReasoning", ""),
+            "breakdown": breakdown,
+            "aiReason": ai_reason,
+        }
+        preview_rows.append(preview_item)
+
+    if not payload.previewOnly and preview_rows:
+        now_iso = _utc_now()
+        batch_id = f"imp-{uuid.uuid4().hex[:8]}"
+        with conn:
+            for item in preview_rows:
+                lead_id = f"l-{uuid.uuid4().hex[:8]}"
+                conn.execute(
+                    """
+                    INSERT INTO leads (
+                        id, org_name, org_type, therapeutic_area, product_interest,
+                        order_potential, intent, territory, email, phone, ai_score,
+                        assigned_rep_id, status, approval_status, ai_reason,
+                        submitted_at, follow_up_date, last_activity_at, consent,
+                        score_breakdown_json, lead_source, assignment_reasoning, notes
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending Approval', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        lead_id,
+                        item["orgName"],
+                        item["orgType"],
+                        item["therapeuticArea"],
+                        item["productInterest"],
+                        item["orderPotential"],
+                        item["intent"],
+                        item["territory"],
+                        item["email"],
+                        item["phone"],
+                        item["aiScore"],
+                        item["assignedRepId"],
+                        item["status"],
+                        item["aiReason"],
+                        now_iso,
+                        item["followUpDate"],
+                        now_iso,
+                        1 if item["consent"] else 0,
+                        json.dumps(item["breakdown"]),
+                        item["leadSource"],
+                        item["assignmentReasoning"],
+                        f"Imported via CSV batch {batch_id}",
+                    ),
+                )
+                row_db = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+                imported_leads.append(serialize_lead(row_db, settings.stalled_days_threshold))
+
+            conn.execute(
+                """
+                INSERT INTO import_batches (
+                    id, filename, lead_source, total_rows, imported_count, skipped_duplicates, error_count, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    batch_id,
+                    payload.filename,
+                    payload.defaultLeadSource,
+                    total_rows,
+                    len(imported_leads),
+                    len(duplicates),
+                    len(errors),
+                    now_iso,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO audit_logs (id, entity_type, entity_id, action, details, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    f"aud-{uuid.uuid4().hex[:8]}",
+                    "import_batch",
+                    batch_id,
+                    "CSV_IMPORTED",
+                    f"File={payload.filename}; Imported={len(imported_leads)}; Duplicates={len(duplicates)}; Errors={len(errors)}",
+                    now_iso,
+                ),
+            )
+
+    return {
+        "previewOnly": payload.previewOnly,
+        "filename": payload.filename,
+        "totalRows": total_rows,
+        "validCount": len(preview_rows),
+        "importedCount": len(imported_leads),
+        "skippedDuplicates": len(duplicates),
+        "errorCount": len(errors),
+        "previewRows": preview_rows,
+        "duplicates": duplicates,
+        "errors": errors,
+        "importedLeads": imported_leads,
+    }
 
 
 @app.post("/api/leads/{lead_id}/interactions", status_code=201)
@@ -498,8 +886,8 @@ def get_analytics(
     settings: Settings = Depends(get_settings),
     _exec=Depends(require_executive),
 ):
-    rows = conn.execute("SELECT * FROM leads").fetchall()
-    leads = [serialize_lead(r, settings.stalled_days_threshold) for r in rows]
+    leads = _serialize_all_leads(conn, settings)
+    _sync_stalled_notifications(conn, leads)
     reps = conn.execute("SELECT * FROM sales_reps").fetchall()
 
     total = len(leads)
@@ -529,6 +917,22 @@ def get_analytics(
         for r in reps
     ]
 
+    source_counts: Dict[str, int] = {}
+    for l in leads:
+        src = l.get("leadSource") or "Website Enquiry"
+        source_counts[src] = source_counts.get(src, 0) + 1
+    source_distribution = [{"source": k, "count": v} for k, v in sorted(source_counts.items(), key=lambda x: -x[1])]
+
+    risk_distribution = [
+        {"risk": level, "count": sum(1 for l in leads if l.get("opportunityRiskLevel") == level)}
+        for level in ("Low", "Medium", "High", "Critical")
+    ]
+    conversion_distribution = [
+        {"bucket": "High (70-95%)", "count": sum(1 for l in leads if l.get("conversionLikelihood", 0) >= 70)},
+        {"bucket": "Moderate (45-69%)", "count": sum(1 for l in leads if 45 <= l.get("conversionLikelihood", 0) < 70)},
+        {"bucket": "Early/At-Risk (<45%)", "count": sum(1 for l in leads if l.get("conversionLikelihood", 0) < 45)},
+    ]
+
     return {
         "kpis": {
             "total": total,
@@ -541,6 +945,9 @@ def get_analytics(
         },
         "territoryData": territory_data,
         "repWorkload": rep_workload,
+        "sourceDistribution": source_distribution,
+        "riskDistribution": risk_distribution,
+        "conversionDistribution": conversion_distribution,
     }
 
 
