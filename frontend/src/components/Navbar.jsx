@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { Globe, ChartBar } from '@phosphor-icons/react';
+import { Globe, ChartBar, Info } from '@phosphor-icons/react';
 
 export default function Navbar({ mode, onModeChange }) {
   return (
@@ -30,6 +30,7 @@ export default function Navbar({ mode, onModeChange }) {
         >
           {[
             { key: 'portal',    label: 'Public Company Portal',       short: 'Portal',    Icon: Globe    },
+            { key: 'about',     label: 'About & Vision',              short: 'About',     Icon: Info     },
             { key: 'dashboard', label: 'Executive CRM & AI Dashboard', short: 'Dashboard', Icon: ChartBar },
           ].map(({ key, label, short, Icon }) => (
             <button

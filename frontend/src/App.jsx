@@ -11,6 +11,7 @@ import LeadQueueTable from './components/LeadQueueTable';
 import AnalyticsSection from './components/AnalyticsSection';
 import { INITIAL_LEADS, SALES_REPS } from './data/sampleData';
 import { api } from './api/client';
+import AboutVision from './components/AboutVision';
 
 export default function App() {
   const [mode, setMode] = useState('portal');
@@ -91,6 +92,16 @@ export default function App() {
                 <p>© 2026 Aetheris Biopharma Pvt. Ltd. All rights reserved. Powered by PharmaLead AI.</p>
                 <p className="mt-1">WHO-GMP | USFDA | NABL | ISO 9001:2015 Certified</p>
               </footer>
+            </motion.div>
+          ) : mode === 'about' ? (
+            <motion.div
+              key="about"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.3 }}
+            >
+              <AboutVision />
             </motion.div>
           ) : (
             <motion.div
