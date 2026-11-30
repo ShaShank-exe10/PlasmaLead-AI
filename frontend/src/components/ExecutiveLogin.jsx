@@ -8,6 +8,7 @@ import {
   EyeSlash,
   SignIn,
   WarningCircle,
+  Lightning,
 } from '@phosphor-icons/react';
 import { api } from '../api/client';
 
@@ -21,19 +22,18 @@ export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const performLogin = async (loginEmail, loginPassword) => {
     setError('');
     setLoading(true);
 
     try {
       if (backendOnline) {
-        const res = await api.loginExecutive(email.trim(), password);
+        const res = await api.loginExecutive(loginEmail.trim(), loginPassword);
         onLoginSuccess(res);
       } else {
         if (
-          email.trim().toLowerCase() === FALLBACK_EXEC_EMAIL &&
-          password === FALLBACK_EXEC_PASSWORD
+          loginEmail.trim().toLowerCase() === FALLBACK_EXEC_EMAIL &&
+          loginPassword === FALLBACK_EXEC_PASSWORD
         ) {
           onLoginSuccess({
             authenticated: true,
@@ -55,6 +55,17 @@ export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await performLogin(email, password);
+  };
+
+  const handleQuickDemoLogin = async () => {
+    setEmail(FALLBACK_EXEC_EMAIL);
+    setPassword(FALLBACK_EXEC_PASSWORD);
+    await performLogin(FALLBACK_EXEC_EMAIL, FALLBACK_EXEC_PASSWORD);
   };
 
   return (
@@ -195,6 +206,16 @@ export default function ExecutiveLogin({ backendOnline, onLoginSuccess }) {
           >
             <SignIn size={16} weight="bold" />
             {loading ? 'Verifying...' : 'Sign In to Executive Dashboard'}
+          </button>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleQuickDemoLogin}
+            className="w-full flex items-center justify-center gap-2 px-5 py-2.5 bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-60 text-sky-700 text-xs font-semibold rounded-xl transition-colors"
+          >
+            <Lightning size={15} weight="duotone" />
+            Quick Demo Login (Executive)
           </button>
 
           <p className="text-[11px] text-center text-slate-400">

@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
+import indiaMap from '@svg-maps/india';
 import {
   MapPin,
   TrendUp,
@@ -12,11 +13,12 @@ import AnimatedCounter from './AnimatedCounter';
 
 const REGIONAL_HUBS = [
   {
-    id: 'maharashtra',
+    id: 'mh',
     name: 'Maharashtra (Mumbai & Pune)',
+    short: 'Maharashtra',
     region: 'West',
-    x: 168,
-    y: 325,
+    fallbackX: 165,
+    fallbackY: 425,
     heat: 1.0,
     partners: 4250,
     yoyGrowth: '+42%',
@@ -25,11 +27,12 @@ const REGIONAL_HUBS = [
     divisions: 'Oncology, Cardiology, Anti-Infectives',
   },
   {
-    id: 'karnataka',
+    id: 'ka',
     name: 'Karnataka (Bengaluru)',
+    short: 'Karnataka',
     region: 'South',
-    x: 185,
-    y: 420,
+    fallbackX: 170,
+    fallbackY: 530,
     heat: 0.88,
     partners: 3180,
     yoyGrowth: '+38%',
@@ -38,11 +41,12 @@ const REGIONAL_HUBS = [
     divisions: 'Oncology, Diagnostics, Precision Med',
   },
   {
-    id: 'delhi',
+    id: 'dl',
     name: 'Delhi NCR',
+    short: 'Delhi NCR',
     region: 'North',
-    x: 195,
-    y: 165,
+    fallbackX: 192,
+    fallbackY: 210,
     heat: 0.84,
     partners: 2940,
     yoyGrowth: '+35%',
@@ -51,11 +55,12 @@ const REGIONAL_HUBS = [
     divisions: 'Vaccines, Cardiology, Diagnostics',
   },
   {
-    id: 'telangana',
+    id: 'tg',
     name: 'Telangana (Hyderabad)',
+    short: 'Telangana',
     region: 'South',
-    x: 222,
-    y: 365,
+    fallbackX: 225,
+    fallbackY: 465,
     heat: 0.78,
     partners: 2410,
     yoyGrowth: '+46%',
@@ -64,11 +69,12 @@ const REGIONAL_HUBS = [
     divisions: 'Anti-Infectives, Oncology, API',
   },
   {
-    id: 'tamilnadu',
+    id: 'tn',
     name: 'Tamil Nadu (Chennai)',
+    short: 'Tamil Nadu',
     region: 'South',
-    x: 230,
-    y: 455,
+    fallbackX: 220,
+    fallbackY: 590,
     heat: 0.72,
     partners: 2120,
     yoyGrowth: '+31%',
@@ -77,11 +83,12 @@ const REGIONAL_HUBS = [
     divisions: 'Cardiology, Vaccines',
   },
   {
-    id: 'gujarat',
+    id: 'gj',
     name: 'Gujarat (Ahmedabad)',
+    short: 'Gujarat',
     region: 'West',
-    x: 122,
-    y: 265,
+    fallbackX: 90,
+    fallbackY: 360,
     heat: 0.64,
     partners: 1650,
     yoyGrowth: '+29%',
@@ -90,11 +97,12 @@ const REGIONAL_HUBS = [
     divisions: 'Anti-Infectives, Diagnostics',
   },
   {
-    id: 'westbengal',
+    id: 'wb',
     name: 'West Bengal (Kolkata)',
+    short: 'West Bengal',
     region: 'East',
-    x: 342,
-    y: 275,
+    fallbackX: 390,
+    fallbackY: 345,
     heat: 0.52,
     partners: 980,
     yoyGrowth: '+27%',
@@ -103,11 +111,12 @@ const REGIONAL_HUBS = [
     divisions: 'Vaccines, Anti-Infectives',
   },
   {
-    id: 'kerala',
+    id: 'kl',
     name: 'Kerala (Kochi)',
+    short: 'Kerala',
     region: 'South',
-    x: 186,
-    y: 482,
+    fallbackX: 165,
+    fallbackY: 615,
     heat: 0.45,
     partners: 670,
     yoyGrowth: '+24%',
@@ -116,6 +125,12 @@ const REGIONAL_HUBS = [
     divisions: 'Diagnostics, Cardiology',
   },
 ];
+
+const HUB_BY_STATE_ID = Object.fromEntries(REGIONAL_HUBS.map((h) => [h.id, h]));
+
+const SECONDARY_ACTIVE_STATES = new Set([
+  'rj', 'up', 'mp', 'ap', 'pb', 'hr', 'or', 'br', 'ct', 'jh', 'as', 'ut', 'hp', 'ga',
+]);
 
 const CORRIDOR_SHARE = [
   { label: 'South India Corridor', pct: 41, partners: '8,380+' },
@@ -136,6 +151,30 @@ const cardVariants = {
 
 export default function IndiaExpansionHeatmap() {
   const [selectedHub, setSelectedHub] = useState(REGIONAL_HUBS[0]);
+  const [hubCoords, setHubCoords] = useState({});
+  const pathRefs = useRef({});
+
+  useLayoutEffect(() => {
+    const nextCoords = {};
+    for (const hub of REGIONAL_HUBS) {
+      const el = pathRefs.current[hub.id];
+      if (el && typeof el.getBBox === 'function') {
+        const box = el.getBBox();
+        if (box.width > 0 && box.height > 0) {
+          nextCoords[hub.id] = {
+            x: box.x + box.width / 2,
+            y: box.y + box.height / 2,
+          };
+        }
+      }
+    }
+    setHubCoords(nextCoords);
+  }, []);
+
+  const getCoord = (hub) =>
+    hubCoords[hub.id] || { x: hub.fallbackX, y: hub.fallbackY };
+
+  const hqCoord = getCoord(REGIONAL_HUBS[0]);
 
   return (
     <section className="bg-[#f8fafc] py-20 border-t border-slate-100">
@@ -162,7 +201,7 @@ export default function IndiaExpansionHeatmap() {
 
         {/* Main Grid: Map + Expansion Intelligence */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          {/* Left: HeatSense India Map */}
+          {/* Left: Authentic India Map + HeatSense Overlay */}
           <motion.div
             variants={cardVariants}
             className="lg:col-span-7 bg-[#0F2942] rounded-2xl border border-[#1e4976] p-6 relative overflow-hidden flex flex-col justify-between shadow-sm"
@@ -192,78 +231,103 @@ export default function IndiaExpansionHeatmap() {
               </span>
             </div>
 
-            {/* India SVG + HeatSense Blobs */}
+            {/* Real India Map SVG (@svg-maps/india) */}
             <div className="relative z-10 flex items-center justify-center my-2">
               <svg
-                viewBox="0 0 460 530"
-                className="w-full max-w-[430px] h-auto select-none"
+                viewBox={indiaMap.viewBox}
+                className="w-full max-w-[440px] h-auto select-none"
                 role="img"
                 aria-label="HeatSense expansion map of India"
               >
                 <defs>
                   <radialGradient id="heatHigh" cx="50%" cy="50%" r="50%">
                     <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.85" />
-                    <stop offset="45%" stopColor="#0ea5e9" stopOpacity="0.45" />
+                    <stop offset="45%" stopColor="#0ea5e9" stopOpacity="0.4" />
                     <stop offset="100%" stopColor="#0ea5e9" stopOpacity="0" />
                   </radialGradient>
                   <radialGradient id="heatMid" cx="50%" cy="50%" r="50%">
                     <stop offset="0%" stopColor="#10b981" stopOpacity="0.7" />
-                    <stop offset="50%" stopColor="#0ea5e9" stopOpacity="0.3" />
+                    <stop offset="50%" stopColor="#0ea5e9" stopOpacity="0.28" />
                     <stop offset="100%" stopColor="#0ea5e9" stopOpacity="0" />
                   </radialGradient>
                 </defs>
 
-                {/* Stylized India Geographic Silhouette */}
-                <path
-                  d="M195 28 L228 42 L242 66 L232 90 L255 112 L250 135 L278 158 L318 175 L348 172 L374 152 L404 166 L418 194 L394 212 L386 238 L368 230 L358 265 L350 296 L325 316 L296 346 L266 378 L248 416 L236 456 L216 498 L194 508 L178 482 L166 446 L154 398 L142 350 L128 312 L94 282 L82 254 L106 238 L92 212 L116 178 L142 148 L158 110 L152 76 L172 48 Z"
-                  fill="#1a3a5c"
-                  stroke="#38bdf8"
-                  strokeOpacity="0.35"
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                />
+                {/* All 36 Indian States & UTs */}
+                <g>
+                  {indiaMap.locations.map((loc) => {
+                    const hub = HUB_BY_STATE_ID[loc.id];
+                    const isSelected = hub && selectedHub.id === hub.id;
+                    const isSecondary = SECONDARY_ACTIVE_STATES.has(loc.id);
 
-                {/* Subtle inner state/corridor grid lines */}
-                <path
-                  d="M142 195 Q220 215 335 205 M128 312 Q225 300 325 316 M166 405 Q210 398 258 408 M200 105 L205 495"
-                  fill="none"
-                  stroke="#38bdf8"
-                  strokeOpacity="0.12"
-                  strokeWidth="1"
-                  strokeDasharray="4 4"
-                />
+                    const fill = isSelected
+                      ? '#0284c7'
+                      : hub
+                      ? '#1e4976'
+                      : isSecondary
+                      ? '#173859'
+                      : '#122c46';
+
+                    return (
+                      <path
+                        key={loc.id}
+                        ref={(el) => {
+                          if (el) pathRefs.current[loc.id] = el;
+                        }}
+                        d={loc.path}
+                        fill={fill}
+                        stroke="#38bdf8"
+                        strokeOpacity={isSelected ? 0.85 : hub ? 0.45 : 0.22}
+                        strokeWidth={isSelected ? 1.5 : 0.75}
+                        onClick={() => hub && setSelectedHub(hub)}
+                        onMouseEnter={() => hub && setSelectedHub(hub)}
+                        className={hub ? 'cursor-pointer transition-colors duration-200' : ''}
+                      >
+                        <title>{loc.name}</title>
+                      </path>
+                    );
+                  })}
+                </g>
 
                 {/* HeatSense Glow Zones */}
-                {REGIONAL_HUBS.map((hub) => {
-                  const radius = 34 + hub.heat * 36;
-                  return (
-                    <circle
-                      key={`heat-${hub.id}`}
-                      cx={hub.x}
-                      cy={hub.y}
-                      r={radius}
-                      fill={hub.heat >= 0.7 ? 'url(#heatHigh)' : 'url(#heatMid)'}
-                    />
-                  );
-                })}
+                <g className="pointer-events-none">
+                  {REGIONAL_HUBS.map((hub) => {
+                    const { x, y } = getCoord(hub);
+                    const radius = 42 + hub.heat * 48;
+                    return (
+                      <circle
+                        key={`heat-${hub.id}`}
+                        cx={x}
+                        cy={y}
+                        r={radius}
+                        fill={hub.heat >= 0.7 ? 'url(#heatHigh)' : 'url(#heatMid)'}
+                      />
+                    );
+                  })}
+                </g>
 
                 {/* Connecting distribution arcs from HQ (Maharashtra) */}
-                {REGIONAL_HUBS.slice(1).map((hub) => (
-                  <line
-                    key={`arc-${hub.id}`}
-                    x1={REGIONAL_HUBS[0].x}
-                    y1={REGIONAL_HUBS[0].y}
-                    x2={hub.x}
-                    y2={hub.y}
-                    stroke="#38bdf8"
-                    strokeOpacity={selectedHub.id === hub.id ? 0.55 : 0.18}
-                    strokeWidth={selectedHub.id === hub.id ? 1.75 : 1}
-                    strokeDasharray="3 4"
-                  />
-                ))}
+                <g className="pointer-events-none">
+                  {REGIONAL_HUBS.slice(1).map((hub) => {
+                    const { x, y } = getCoord(hub);
+                    return (
+                      <line
+                        key={`arc-${hub.id}`}
+                        x1={hqCoord.x}
+                        y1={hqCoord.y}
+                        x2={x}
+                        y2={y}
+                        stroke="#38bdf8"
+                        strokeOpacity={selectedHub.id === hub.id ? 0.65 : 0.2}
+                        strokeWidth={selectedHub.id === hub.id ? 2 : 1}
+                        strokeDasharray="4 4"
+                      />
+                    );
+                  })}
+                </g>
 
                 {/* Interactive Hub Pins */}
                 {REGIONAL_HUBS.map((hub) => {
+                  const { x, y } = getCoord(hub);
                   const isSelected = selectedHub.id === hub.id;
                   return (
                     <g
@@ -274,31 +338,33 @@ export default function IndiaExpansionHeatmap() {
                     >
                       {isSelected && (
                         <circle
-                          cx={hub.x}
-                          cy={hub.y}
-                          r={16}
+                          cx={x}
+                          cy={y}
+                          r={18}
                           fill="none"
                           stroke="#38bdf8"
-                          strokeWidth="1.5"
-                          strokeOpacity="0.7"
+                          strokeWidth="2"
+                          strokeOpacity="0.85"
                         />
                       )}
                       <circle
-                        cx={hub.x}
-                        cy={hub.y}
-                        r={isSelected ? 7.5 : 5.5}
+                        cx={x}
+                        cy={y}
+                        r={isSelected ? 8 : 6}
                         fill={isSelected ? '#38bdf8' : '#ffffff'}
                         stroke="#0F2942"
-                        strokeWidth="2"
+                        strokeWidth="2.5"
                       />
                       <text
-                        x={hub.x + 10}
-                        y={hub.y + 4}
-                        fill={isSelected ? '#ffffff' : '#cbd5e1'}
-                        fontSize={isSelected ? '11' : '10'}
+                        x={hub.id === 'kl' ? x - 12 : x + 12}
+                        y={y + 4}
+                        textAnchor={hub.id === 'kl' ? 'end' : 'start'}
+                        fill={isSelected ? '#ffffff' : '#e2e8f0'}
+                        fontSize={isSelected ? '14' : '12'}
                         fontWeight={isSelected ? '700' : '500'}
+                        style={{ textShadow: '0 1px 4px rgba(15,41,66,0.95)' }}
                       >
-                        {hub.name.split(' (')[0]}
+                        {hub.short}
                       </text>
                     </g>
                   );
