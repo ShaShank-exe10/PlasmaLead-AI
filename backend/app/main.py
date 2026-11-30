@@ -11,7 +11,7 @@ import uuid
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from .ai_service import extract_lead_from_text, generate_lead_brief
+from .ai_service import extract_lead_from_text, generate_lead_brief, get_ai_usage_stats
 from .config import Settings, get_settings
 from .db import get_connection, init_db
 from .domain import (
@@ -104,7 +104,7 @@ def get_db(settings: Settings = Depends(get_settings)):
 
 @app.get("/api/health")
 def health(settings: Settings = Depends(get_settings)):
-    return {"status": "ok", **settings.to_public_dict()}
+    return {"status": "ok", **settings.to_public_dict(), "aiUsage": get_ai_usage_stats()}
 
 
 @app.get("/api/reps")

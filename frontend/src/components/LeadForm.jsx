@@ -248,7 +248,11 @@ export default function LeadForm({ prefill, reps = SALES_REPS, onLeadCreated }) 
                     </span>
                     <span
                       className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                        draft.provider === 'gemini'
+                        draft.provider === 'openrouter'
+                          ? 'bg-sky-100 text-sky-700'
+                          : draft.provider === 'ollama'
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : draft.provider === 'gemini'
                           ? 'bg-indigo-100 text-indigo-700'
                           : draft.provider === 'openai'
                           ? 'bg-teal-100 text-teal-700'
@@ -256,7 +260,11 @@ export default function LeadForm({ prefill, reps = SALES_REPS, onLeadCreated }) 
                       }`}
                     >
                       Source:{' '}
-                      {draft.provider === 'gemini'
+                      {draft.provider === 'openrouter'
+                        ? `OpenRouter Free${draft.modelUsed ? ` (${draft.modelUsed})` : ''}`
+                        : draft.provider === 'ollama'
+                        ? 'Local AI (Ollama)'
+                        : draft.provider === 'gemini'
                         ? 'Gemini'
                         : draft.provider === 'openai'
                         ? 'OpenAI'

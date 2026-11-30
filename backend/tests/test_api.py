@@ -6,14 +6,17 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
+from app.ai_service import reset_ai_caches
 from app.main import app
 
 
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch):
+    reset_ai_caches()
     db_file = tmp_path / "test_pharmalead.db"
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
     monkeypatch.setenv("AI_PROVIDER", "offline")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("STALLED_DAYS_THRESHOLD", "7")
 
@@ -261,4 +264,79 @@ def test_ollama_unavailable_and_invalid_output_fallbacks(client: TestClient, aut
         body2 = res2.json()
         assert body2["provider"] == "offline"
         assert "empty or invalid" in (body2["fallbackReason"] or "").lower()
+
+
+def test_openrouter_extraction_cache_and_3tier_fallback(client: TestClient, monkeypatch):
+    reset_ai_caches()
+    monkeypatch.setenv("AI_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test-dummy-not-real")
+    monkeypatch.setenv("OPENROUTER_MODEL", "openrouter/free")
+
+    sample_json = (
+        '{"orgName":"Sahyadri Hospitals","orgType":"Hospital","territory":"Mumbai",'
+        '"therapeuticArea":"Oncology","productInterest":"OncoPrime-X",'
+        '"intent":"Bulk Quotation","supportingEvidence":[{"field":"orgName","quote":"Sahyadri Hospitals"}]}'
+    )
+    with patch("app.ai_service._call_openrouter_json", return_value=(sample_json, "nvidia/nemotron-3.5-lightning:free")) as mock_or:
+        res1 = client.post("/api/ai/extract", json={"text": "Sahyadri Hospitals Mumbai bulk quotation OncoPrime-X"})
+        assert res1.status_code == 200
+        d1 = res1.json()
+        assert d1["provider"] == "openrouter"
+        assert d1["modelUsed"] == "nvidia/nemotron-3.5-lightning:free"
+        assert d1["orgName"] == "Sahyadri Hospitals"
+
+        # Second identical call must hit cache (mock_or called only once)
+        res2 = client.post("/api/ai/extract", json={"text": "Sahyadri Hospitals Mumbai bulk quotation OncoPrime-X"})
+        assert res2.status_code == 200
+        assert mock_or.call_count == 1
+
+    # 3-tier fallback on HTTP 429 when Ollama is also unavailable -> offline
+    req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    resp_429 = httpx.Response(429, request=req)
+    with patch("app.ai_service._call_openrouter_json", side_effect=httpx.HTTPStatusError("429", request=req, response=resp_429)), \
+         patch("app.ai_service._try_ollama_extract", return_value=None):
+        res3 = client.post("/api/ai/extract", json={"text": "Kaveri Hospitals in Bengaluru requesting bulk quotation for OncoPrime-X."})
+        assert res3.status_code == 200
+        d3 = res3.json()
+        assert d3["provider"] == "offline"
+        assert "429" in (d3["fallbackReason"] or "")
+
+
+def test_openrouter_lead_brief_policy_and_fallback(client: TestClient, auth_headers: dict, monkeypatch):
+    reset_ai_caches()
+    monkeypatch.setenv("AI_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test-dummy-not-real")
+    monkeypatch.setenv("OPENROUTER_MODEL", "openrouter/free")
+
+    brief_json = (
+        '{"summary":"Medanta Heart Institute Mumbai is a high-priority cardiology hospital requesting CardioShield-AF.",'
+        '"supportingFacts":["Hospital in Mumbai","Cardiology interest","Score 88/100"],'
+        '"nextBestAction":"Schedule executive discovery call within 48 hours.",'
+        '"emailDraft":"Subject: CardioShield-AF Demo\\n\\nDear Team, let us schedule a call."}'
+    )
+    with patch("app.ai_service._call_openrouter_json_async", AsyncMock(return_value=(brief_json, "nvidia/nemotron-3-ultra-550b-a55b:free"))):
+        # Approved lead with consent -> openrouter brief + emailDraft permitted
+        res = client.post("/api/leads/l2/brief", headers=auth_headers)
+        assert res.status_code == 200
+        b = res.json()
+        assert b["provider"] == "openrouter"
+        assert b["contactAllowed"] is True
+        assert b["emailDraft"] is not None
+
+        # Consent missing (l5) -> compliance gate MUST still strip emailDraft
+        res_blocked = client.post("/api/leads/l5/brief", headers=auth_headers)
+        assert res_blocked.status_code == 200
+        b_blocked = res_blocked.json()
+        assert b_blocked["provider"] == "openrouter"
+        assert b_blocked["contactAllowed"] is False
+        assert b_blocked["emailDraft"] is None
+
+    # Fallback: OpenRouter fails + Ollama unavailable -> offline brief
+    with patch("app.ai_service._call_openrouter_json_async", AsyncMock(side_effect=TimeoutError("timeout"))), \
+         patch("app.ai_service._call_ollama_summary", AsyncMock(side_effect=httpx.ConnectError("refused"))):
+        reset_ai_caches()
+        res_fb = client.post("/api/leads/l2/brief", headers=auth_headers)
+        assert res_fb.status_code == 200
+        assert res_fb.json()["provider"] == "offline"
+        assert "timed out" in (res_fb.json()["fallbackReason"] or "").lower()
 

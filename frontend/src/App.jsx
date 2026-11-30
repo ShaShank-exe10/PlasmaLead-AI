@@ -180,7 +180,9 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <span
                     className={`text-xs font-semibold px-3 py-1.5 rounded-full border ${
-                      health.aiProvider === 'ollama'
+                      health.aiProvider === 'openrouter'
+                        ? 'bg-sky-50 text-sky-700 border-sky-200'
+                        : health.aiProvider === 'ollama'
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                         : health.aiProvider === 'openai'
                         ? 'bg-teal-50 text-teal-700 border-teal-200'
@@ -190,7 +192,9 @@ export default function App() {
                     }`}
                   >
                     AI:{' '}
-                    {health.aiProvider === 'ollama'
+                    {health.aiProvider === 'openrouter'
+                      ? 'OpenRouter Free'
+                      : health.aiProvider === 'ollama'
                       ? 'Local AI'
                       : health.aiProvider === 'openai'
                       ? 'OpenAI'

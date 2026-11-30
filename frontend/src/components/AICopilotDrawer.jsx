@@ -188,7 +188,9 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
                       {brief && (
                         <span
                           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                            brief.provider === 'ollama'
+                            brief.provider === 'openrouter'
+                              ? 'bg-sky-100 text-sky-700'
+                              : brief.provider === 'ollama'
                               ? 'bg-emerald-100 text-emerald-700'
                               : brief.provider === 'openai'
                               ? 'bg-teal-100 text-teal-700'
@@ -197,7 +199,9 @@ export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onIn
                               : 'bg-slate-200 text-slate-700'
                           }`}
                         >
-                          {brief.provider === 'ollama'
+                          {brief.provider === 'openrouter'
+                            ? `OpenRouter Free${brief.modelUsed ? ` · ${brief.modelUsed}` : ''}`
+                            : brief.provider === 'ollama'
                             ? 'Local AI'
                             : brief.provider === 'openai'
                             ? 'OpenAI'

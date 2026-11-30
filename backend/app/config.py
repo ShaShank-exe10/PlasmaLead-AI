@@ -16,6 +16,8 @@ if (BASE_DIR / ".env").exists():
 if (ROOT_DIR / ".env").exists():
     load_dotenv(ROOT_DIR / ".env", override=False)
 
+DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
@@ -25,6 +27,10 @@ DEFAULT_OLLAMA_MODEL = "qwen2.5:1.5b"
 @dataclass(frozen=True)
 class Settings:
     ai_provider: str
+    openrouter_api_key: str
+    openrouter_base_url: str
+    openrouter_model: str
+    openrouter_timeout_seconds: int
     gemini_api_key: str
     gemini_model: str
     gemini_timeout_seconds: int
@@ -43,6 +49,10 @@ class Settings:
     cors_origins: Tuple[str, ...]
 
     @property
+    def openrouter_enabled(self) -> bool:
+        return self.ai_provider == "openrouter" and bool(self.openrouter_api_key)
+
+    @property
     def gemini_enabled(self) -> bool:
         return self.ai_provider == "gemini" and bool(self.gemini_api_key)
 
@@ -57,7 +67,9 @@ class Settings:
     def to_public_dict(self) -> dict:
         """Return safe configuration metadata without ever exposing credentials."""
         active_provider = (
-            "gemini"
+            "openrouter"
+            if self.openrouter_enabled
+            else "gemini"
             if self.gemini_enabled
             else "openai"
             if self.openai_enabled
@@ -68,6 +80,9 @@ class Settings:
         return {
             "aiProvider": active_provider,
             "configuredProvider": self.ai_provider,
+            "openrouterConfigured": bool(self.openrouter_api_key),
+            "openrouterModel": self.openrouter_model,
+            "openrouterTimeoutSeconds": self.openrouter_timeout_seconds,
             "geminiConfigured": bool(self.gemini_api_key),
             "geminiModel": self.gemini_model,
             "geminiTimeoutSeconds": self.gemini_timeout_seconds,
@@ -80,12 +95,25 @@ class Settings:
 
 
 def get_settings() -> Settings:
-    raw_provider = os.getenv("AI_PROVIDER", "offline").strip().lower()
+    openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    default_provider = "openrouter" if openrouter_key else "offline"
+    raw_provider = os.getenv("AI_PROVIDER", default_provider).strip().lower()
     ai_provider = (
         raw_provider
-        if raw_provider in ("offline", "gemini", "openai", "ollama")
-        else "offline"
+        if raw_provider in ("offline", "openrouter", "gemini", "openai", "ollama")
+        else default_provider
     )
+
+    openrouter_url = (
+        os.getenv("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_BASE_URL).strip().rstrip("/")
+        or DEFAULT_OPENROUTER_BASE_URL
+    )
+    openrouter_model = os.getenv("OPENROUTER_MODEL", "").strip() or DEFAULT_OPENROUTER_MODEL
+    try:
+        openrouter_timeout = int(os.getenv("OPENROUTER_TIMEOUT_SECONDS", "20") or 20)
+    except ValueError:
+        openrouter_timeout = 20
+    openrouter_timeout = max(1, min(openrouter_timeout, 60))
 
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     model = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
@@ -131,6 +159,10 @@ def get_settings() -> Settings:
 
     return Settings(
         ai_provider=ai_provider,
+        openrouter_api_key=openrouter_key,
+        openrouter_base_url=openrouter_url,
+        openrouter_model=openrouter_model,
+        openrouter_timeout_seconds=openrouter_timeout,
         gemini_api_key=api_key,
         gemini_model=model,
         gemini_timeout_seconds=timeout,
