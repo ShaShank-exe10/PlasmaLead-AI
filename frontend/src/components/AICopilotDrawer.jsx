@@ -1,27 +1,39 @@
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Robot, Lightning, EnvelopeSimple, Copy, CheckCircle } from '@phosphor-icons/react';
-import { useState } from 'react';
-import { SALES_REPS, getNextBestAction, generateEmailDraft } from '../data/sampleData';
+import {
+  X,
+  Robot,
+  Lightning,
+  EnvelopeSimple,
+  Copy,
+  CheckCircle,
+  ShieldWarning,
+} from '@phosphor-icons/react';
+import { SALES_REPS } from '../data/sampleData';
+import { api } from '../api/client';
 
 const SCORE_PARAMS = [
-  { key: 'orgType',          label: 'Organisation Type',    max: 20 },
-  { key: 'productInterest',  label: 'Product-Area Fit',     max: 18 },
-  { key: 'businessPotential',label: 'Business Potential',   max: 20 },
-  { key: 'engagement',       label: 'Engagement Signal',    max: 15 },
-  { key: 'intent',           label: 'Purchase Intent',      max: 12 },
-  { key: 'territory',        label: 'Territory Coverage',   max: 7  },
-  { key: 'history',          label: 'Account History',      max: 8  },
+  { key: 'orgType', label: 'Organisation Type', max: 20 },
+  { key: 'productInterest', label: 'Product-Area Fit', max: 18 },
+  { key: 'businessPotential', label: 'Business Potential', max: 20 },
+  { key: 'engagement', label: 'Engagement Signal', max: 15 },
+  { key: 'intent', label: 'Purchase Intent', max: 12 },
+  { key: 'territory', label: 'Territory Coverage', max: 7 },
+  { key: 'history', label: 'Account History', max: 8 },
 ];
 
 function ScoreBar({ label, score, max, index }) {
-  const pct  = (score / max) * 100;
-  const color = pct >= 80 ? '#10b981' : pct >= 60 ? '#0ea5e9' : pct >= 40 ? '#f59e0b' : '#ef4444';
+  const pct = (score / max) * 100;
+  const color =
+    pct >= 80 ? '#10b981' : pct >= 60 ? '#0ea5e9' : pct >= 40 ? '#f59e0b' : '#ef4444';
 
   return (
     <div>
       <div className="flex justify-between text-xs mb-1">
         <span className="text-slate-600">{label}</span>
-        <span className="font-semibold text-slate-800">{score}/{max}</span>
+        <span className="font-semibold text-slate-800">
+          {score}/{max}
+        </span>
       </div>
       <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
         <motion.div
@@ -36,28 +48,84 @@ function ScoreBar({ label, score, max, index }) {
   );
 }
 
-export default function AICopilotDrawer({ lead, onClose }) {
+export default function AICopilotDrawer({ lead, reps = SALES_REPS, onClose, onInteractionRecorded }) {
   const [copied, setCopied] = useState(false);
-  const rep = SALES_REPS.find(r => r.id === lead?.assignedRepId);
-  const nextAction = lead ? getNextBestAction(lead) : '';
-  const emailDraft = lead && rep ? generateEmailDraft(lead, rep) : '';
+  const [brief, setBrief] = useState(null);
+  const [loadingBrief, setLoadingBrief] = useState(false);
+  const [approvedOutreach, setApprovedOutreach] = useState(false);
+  const [channel, setChannel] = useState('Email');
+  const [interactionMsg, setInteractionMsg] = useState('');
+  const [interactionErr, setInteractionErr] = useState('');
+
+  const rep = reps.find((r) => r.id === lead?.assignedRepId);
+
+  useEffect(() => {
+    if (!lead) {
+      setBrief(null);
+      setApprovedOutreach(false);
+      setInteractionMsg('');
+      setInteractionErr('');
+      return;
+    }
+    let active = true;
+    setLoadingBrief(true);
+    setInteractionMsg('');
+    setInteractionErr('');
+    api
+      .getLeadBrief(lead.id)
+      .then((res) => {
+        if (active) setBrief(res);
+      })
+      .catch(() => {
+        if (active) setBrief(null);
+      })
+      .finally(() => {
+        if (active) setLoadingBrief(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [lead]);
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(emailDraft).then(() => {
+    if (!brief?.emailDraft) return;
+    navigator.clipboard.writeText(brief.emailDraft).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     });
   };
 
+  const handleRecordInteraction = async () => {
+    if (!lead) return;
+    setInteractionErr('');
+    setInteractionMsg('');
+    try {
+      await api.recordInteraction(lead.id, {
+        channel,
+        notes: `Outreach sent via ${channel} following AI Copilot brief.`,
+        approved: approvedOutreach,
+      });
+      setInteractionMsg(`Outreach recorded via ${channel}.`);
+      onInteractionRecorded?.();
+    } catch (err) {
+      setInteractionErr(err.message || 'Outreach blocked by policy.');
+    }
+  };
+
   const scoreColor = lead
-    ? (lead.aiScore >= 80 ? '#10b981' : lead.aiScore >= 65 ? '#0ea5e9' : lead.aiScore >= 50 ? '#f59e0b' : '#ef4444')
+    ? lead.aiScore >= 80
+      ? '#10b981'
+      : lead.aiScore >= 65
+      ? '#0ea5e9'
+      : lead.aiScore >= 50
+      ? '#f59e0b'
+      : '#ef4444'
     : '#0ea5e9';
 
   return (
     <AnimatePresence>
       {lead && (
         <>
-          {/* Backdrop */}
           <motion.div
             key="backdrop"
             initial={{ opacity: 0 }}
@@ -68,7 +136,6 @@ export default function AICopilotDrawer({ lead, onClose }) {
             onClick={onClose}
           />
 
-          {/* Drawer — spring physics */}
           <motion.div
             key="drawer"
             initial={{ x: '100%', opacity: 0.5 }}
@@ -80,71 +147,130 @@ export default function AICopilotDrawer({ lead, onClose }) {
             {/* Header */}
             <div className="bg-[#0F2942] text-white px-6 py-5 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
-                <motion.div
-                  animate={{ rotate: [0, 10, -10, 6, -4, 0] }}
-                  transition={{ duration: 0.7, ease: 'easeInOut' }}
-                >
-                  <Robot size={22} weight="duotone" className="text-sky-400" />
-                </motion.div>
+                <Robot size={22} weight="duotone" className="text-sky-400" />
                 <div>
-                  <h3 className="font-bold text-base">AI Copilot — Lead Analysis</h3>
+                  <h3 className="font-bold text-base">AI Copilot — Lead Brief & Policy</h3>
                   <p className="text-sky-200/70 text-xs">{lead.orgName}</p>
                 </div>
               </div>
-              <motion.button
-                whileHover={{ scale: 1.1, rotate: 90 }}
-                whileTap={{ scale: 0.9 }}
-                transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-                onClick={onClose}
-                className="p-1.5 hover:bg-white/10 rounded-lg"
-              >
+              <button onClick={onClose} className="p-1.5 hover:bg-white/10 rounded-lg">
                 <X size={18} />
-              </motion.button>
+              </button>
             </div>
 
-            {/* Animated Score Badge */}
+            {/* Score & Provider Banner */}
             <div className="px-6 py-4 bg-gradient-to-r from-sky-50 to-indigo-50 border-b border-slate-100 shrink-0">
-              <div className="flex items-center gap-4">
-                <div className="relative w-16 h-16">
-                  <svg className="w-16 h-16 -rotate-90" viewBox="0 0 36 36">
-                    <circle cx="18" cy="18" r="15.9" fill="none" stroke="#e2e8f0" strokeWidth="3" />
-                    <motion.circle
-                      cx="18" cy="18" r="15.9" fill="none"
-                      stroke={scoreColor}
-                      strokeWidth="3"
-                      strokeLinecap="round"
-                      initial={{ strokeDasharray: '0 100' }}
-                      animate={{ strokeDasharray: `${lead.aiScore} ${100 - lead.aiScore}` }}
-                      transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-                    />
-                  </svg>
-                  <span className="absolute inset-0 flex items-center justify-center text-lg font-bold text-slate-800">
-                    {lead.aiScore}
-                  </span>
-                </div>
-                <div>
-                  <motion.div
-                    initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
-                    className={`inline-block text-xs font-bold px-2 py-0.5 rounded mb-1 ${
-                      lead.aiScore >= 80 ? 'bg-emerald-100 text-emerald-700' :
-                      lead.aiScore >= 65 ? 'bg-sky-100 text-sky-700' :
-                      lead.aiScore >= 50 ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'
-                    }`}
-                  >
-                    {lead.status}
-                  </motion.div>
-                  <p className="text-xs text-slate-600 max-w-xs">{lead.aiReason}</p>
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div className="relative w-16 h-16">
+                    <svg className="w-16 h-16 -rotate-90" viewBox="0 0 36 36">
+                      <circle cx="18" cy="18" r="15.9" fill="none" stroke="#e2e8f0" strokeWidth="3" />
+                      <motion.circle
+                        cx="18"
+                        cy="18"
+                        r="15.9"
+                        fill="none"
+                        stroke={scoreColor}
+                        strokeWidth="3"
+                        strokeLinecap="round"
+                        initial={{ strokeDasharray: '0 100' }}
+                        animate={{ strokeDasharray: `${lead.aiScore} ${100 - lead.aiScore}` }}
+                        transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
+                      />
+                    </svg>
+                    <span className="absolute inset-0 flex items-center justify-center text-lg font-bold text-slate-800">
+                      {lead.aiScore}
+                    </span>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="inline-block text-xs font-bold px-2 py-0.5 rounded bg-sky-100 text-sky-700">
+                        {lead.status}
+                      </span>
+                      {brief && (
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                            brief.provider === 'gemini'
+                              ? 'bg-indigo-100 text-indigo-700'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {brief.provider === 'gemini' ? 'Gemini' : 'Offline'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-600 max-w-xs">{lead.aiReason}</p>
+                  </div>
                 </div>
               </div>
             </div>
 
             <div className="flex-1 overflow-y-auto scrollbar-thin px-6 py-5 space-y-6">
+              {/* Policy Gate Banner */}
+              {brief && (
+                <div
+                  className={`rounded-xl p-4 border ${
+                    brief.contactAllowed
+                      ? 'bg-emerald-50 border-emerald-200'
+                      : 'bg-red-50 border-red-200'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <ShieldWarning
+                      size={18}
+                      weight="fill"
+                      className={brief.contactAllowed ? 'text-emerald-600 mt-0.5' : 'text-red-600 mt-0.5'}
+                    />
+                    <div className="text-xs">
+                      <p
+                        className={`font-bold ${
+                          brief.contactAllowed ? 'text-emerald-800' : 'text-red-800'
+                        }`}
+                      >
+                        {brief.contactAllowed ? 'Outreach Permitted' : 'Outreach Blocked by Policy'}
+                      </p>
+                      <p className={brief.contactAllowed ? 'text-emerald-700 mt-0.5' : 'text-red-700 mt-0.5'}>
+                        {brief.policyReason}
+                      </p>
+                      {!brief.contactAllowed && brief.allowedInternalActions?.length > 0 && (
+                        <div className="mt-2">
+                          <span className="font-semibold text-red-800">Allowed Internal Actions:</span>
+                          <ul className="list-disc list-inside text-red-700 mt-1 space-y-0.5">
+                            {brief.allowedInternalActions.map((act) => (
+                              <li key={act}>{act}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Lead Summary & Supporting Facts */}
+              <div>
+                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">
+                  Lead Brief
+                </h4>
+                {loadingBrief ? (
+                  <p className="text-xs text-slate-400">Generating brief...</p>
+                ) : brief ? (
+                  <div className="bg-slate-50 rounded-xl p-4 space-y-2">
+                    <p className="text-sm text-slate-800 font-medium">{brief.summary}</p>
+                    <ul className="list-disc list-inside text-xs text-slate-600 space-y-1">
+                      {brief.supportingFacts.map((fact, idx) => (
+                        <li key={idx}>{fact}</li>
+                      ))}
+                    </ul>
+                    {brief.fallbackReason && (
+                      <p className="text-[11px] text-amber-700 pt-1">{brief.fallbackReason}</p>
+                    )}
+                  </div>
+                ) : null}
+              </div>
 
               {/* Score Breakdown */}
-              <motion.div
-                initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.1 }}
-              >
+              <div>
                 <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3">
                   Explainable AI — Score Breakdown
                 </h4>
@@ -159,92 +285,123 @@ export default function AICopilotDrawer({ lead, onClose }) {
                     />
                   ))}
                 </div>
-              </motion.div>
+              </div>
 
               {/* Rep Assignment */}
               {rep && (
-                <motion.div
-                  initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.2 }}
-                >
+                <div>
                   <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3">
-                    Why This Rep Was Assigned
+                    Assigned Territory Rep ({lead.approvalStatus})
                   </h4>
-                  <motion.div
-                    whileHover={{ scale: 1.01 }}
-                    className="bg-slate-50 rounded-xl p-4 flex items-start gap-3"
-                  >
+                  <div className="bg-slate-50 rounded-xl p-4 flex items-start gap-3">
                     <div className="w-10 h-10 rounded-full bg-[#0F2942] text-white text-sm font-bold flex items-center justify-center shrink-0">
                       {rep.avatar}
                     </div>
                     <div>
                       <p className="font-semibold text-slate-800 text-sm">{rep.name}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">Territory: <strong>{rep.territory}</strong></p>
-                      <p className="text-xs text-slate-500">Specialties: <strong>{rep.specialty.join(', ')}</strong></p>
-                      <p className="text-xs text-slate-500">Active Leads: <strong>{rep.activeLeads}</strong></p>
-                      <p className="text-xs text-sky-600 mt-2">
-                        ✓ Territory match — ✓ {lead.therapeuticArea} specialist — ✓ Lowest current workload in pool
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Territory: <strong>{rep.territory}</strong>
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Specialties: <strong>{rep.specialty.join(', ')}</strong>
                       </p>
                     </div>
-                  </motion.div>
-                </motion.div>
+                  </div>
+                </div>
               )}
 
               {/* Next Best Action */}
-              <motion.div
-                initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.28 }}
-              >
-                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3">
-                  Next Best Action
-                </h4>
-                <motion.div
-                  whileHover={{ scale: 1.01 }}
-                  className="bg-sky-50 border border-sky-200 rounded-xl p-4 flex gap-3"
-                >
-                  <Lightning size={18} weight="fill" className="text-sky-500 shrink-0 mt-0.5" />
-                  <p className="text-sm text-sky-800">{nextAction}</p>
-                </motion.div>
-              </motion.div>
+              {brief && (
+                <div>
+                  <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3">
+                    Next Best Action
+                  </h4>
+                  <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 flex gap-3">
+                    <Lightning size={18} weight="fill" className="text-sky-500 shrink-0 mt-0.5" />
+                    <p className="text-sm text-sky-800">{brief.nextBestAction}</p>
+                  </div>
+                </div>
+              )}
 
-              {/* Email Draft */}
-              <motion.div
-                initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.36 }}
-              >
+              {/* Email Draft & Revalidated Interaction Recording */}
+              <div>
                 <div className="flex items-center justify-between mb-3">
                   <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest">
-                    Personalized Follow-Up Email
+                    Follow-Up Outreach
                   </h4>
-                  <motion.button
-                    whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
-                    onClick={handleCopy}
-                    className="flex items-center gap-1 text-xs text-sky-600 hover:text-sky-800 font-medium transition"
-                  >
-                    <AnimatePresence mode="wait">
-                      {copied
-                        ? <motion.span key="ok" initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}
-                            className="flex items-center gap-1 text-emerald-600">
-                            <CheckCircle size={14} />Copied!
-                          </motion.span>
-                        : <motion.span key="copy" initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}
-                            className="flex items-center gap-1">
-                            <Copy size={14} />Copy
-                          </motion.span>
-                      }
-                    </AnimatePresence>
-                  </motion.button>
+                  {brief?.emailDraft && (
+                    <button
+                      onClick={handleCopy}
+                      className="flex items-center gap-1 text-xs text-sky-600 hover:text-sky-800 font-medium"
+                    >
+                      {copied ? (
+                        <>
+                          <CheckCircle size={14} className="text-emerald-500" />
+                          Copied!
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={14} />
+                          Copy Draft
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
-                  <div className="flex items-center gap-2 mb-3 text-xs text-slate-500">
-                    <EnvelopeSimple size={14} />
-                    To: {lead.email}
+
+                {brief?.emailDraft ? (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-3">
+                    <div className="flex items-center gap-2 mb-2 text-xs text-slate-500">
+                      <EnvelopeSimple size={14} />
+                      To: {lead.email}
+                    </div>
+                    <pre className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed font-sans">
+                      {brief.emailDraft}
+                    </pre>
                   </div>
-                  <pre className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed font-sans">
-                    {emailDraft}
-                  </pre>
+                ) : (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-500 mb-3">
+                    External email draft disabled while outreach is blocked by compliance/approval policy.
+                  </div>
+                )}
+
+                {/* Human approval + revalidation action */}
+                <div className="border border-slate-200 rounded-xl p-4 space-y-3">
+                  <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={approvedOutreach}
+                      onChange={(e) => setApprovedOutreach(e.target.checked)}
+                      className="accent-sky-600"
+                    />
+                    <span>I confirm human approval to record this outreach interaction</span>
+                  </label>
+                  <div className="flex gap-2">
+                    <select
+                      value={channel}
+                      onChange={(e) => setChannel(e.target.value)}
+                      className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                    >
+                      <option value="Email">Email</option>
+                      <option value="Phone">Phone</option>
+                      <option value="Virtual Demo">Virtual Demo</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleRecordInteraction}
+                      className="flex-1 px-3 py-1.5 bg-[#0F2942] hover:bg-sky-600 text-white text-xs font-semibold rounded-lg transition-colors"
+                    >
+                      Record Approved Outreach
+                    </button>
+                  </div>
+                  {interactionMsg && (
+                    <p className="text-xs text-emerald-600 font-medium">{interactionMsg}</p>
+                  )}
+                  {interactionErr && (
+                    <p className="text-xs text-red-600 font-medium">{interactionErr}</p>
+                  )}
                 </div>
-              </motion.div>
+              </div>
             </div>
           </motion.div>
         </>

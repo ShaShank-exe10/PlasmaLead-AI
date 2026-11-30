@@ -1,6 +1,7 @@
-import { useState, useRef } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ReactLenis } from 'lenis/react';
 import { AnimatePresence, motion } from 'motion/react';
+import { BellRinging, Check } from '@phosphor-icons/react';
 import Navbar from './components/Navbar';
 import HeroSection from './components/HeroSection';
 import ProductCatalog from './components/ProductCatalog';
@@ -9,12 +10,36 @@ import KPICards from './components/KPICards';
 import LeadQueueTable from './components/LeadQueueTable';
 import AnalyticsSection from './components/AnalyticsSection';
 import { INITIAL_LEADS, SALES_REPS } from './data/sampleData';
+import { api } from './api/client';
 
 export default function App() {
   const [mode, setMode] = useState('portal');
   const [leads, setLeads] = useState(INITIAL_LEADS);
+  const [reps, setReps] = useState(SALES_REPS);
+  const [notifications, setNotifications] = useState([]);
+  const [health, setHealth] = useState({ aiProvider: 'offline', backendOnline: false });
   const [prefillProduct, setPrefillProduct] = useState(null);
-  const formRef = useRef(null);
+
+  const loadBackendData = useCallback(async () => {
+    try {
+      const [h, l, r, n] = await Promise.all([
+        api.health(),
+        api.getLeads(),
+        api.getReps(),
+        api.getNotifications(),
+      ]);
+      setHealth({ ...h, backendOnline: true });
+      setLeads(l);
+      setReps(r);
+      setNotifications(n);
+    } catch {
+      setHealth((prev) => ({ ...prev, backendOnline: false }));
+    }
+  }, []);
+
+  useEffect(() => {
+    loadBackendData();
+  }, [loadBackendData]);
 
   const handleRequestQuote = (product) => {
     setPrefillProduct(product);
@@ -27,14 +52,17 @@ export default function App() {
     document.getElementById('lead-form')?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  const handleLeadSubmit = (newLead) => {
-    setLeads(prev => [newLead, ...prev]);
-    // Increment rep activeLeads
+  const handleApproveLead = async (lead) => {
+    await api.approveLead(lead.id);
+    await loadBackendData();
   };
 
-  const handleUpdateLead = (updatedLead) => {
-    setLeads(prev => prev.map(l => l.id === updatedLead.id ? updatedLead : l));
+  const handleMarkRead = async (notifId) => {
+    await api.markNotificationRead(notifId);
+    await loadBackendData();
   };
+
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   return (
     <ReactLenis root options={{ lerp: 0.08, duration: 1.2 }}>
@@ -45,7 +73,8 @@ export default function App() {
           {mode === 'portal' ? (
             <motion.div
               key="portal"
-              initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
               transition={{ duration: 0.3 }}
             >
@@ -53,11 +82,10 @@ export default function App() {
               <ProductCatalog onRequestQuote={handleRequestQuote} />
               <LeadForm
                 prefill={prefillProduct}
-                existingLeads={leads}
-                onLeadSubmit={handleLeadSubmit}
+                reps={reps}
+                onLeadCreated={loadBackendData}
               />
 
-              {/* Footer */}
               <footer className="bg-[#0F2942] text-white/60 text-xs py-8 px-6 text-center">
                 <p className="mb-1 font-semibold text-white">Aetheris Biopharma</p>
                 <p>© 2026 Aetheris Biopharma Pvt. Ltd. All rights reserved. Powered by PharmaLead AI.</p>
@@ -67,37 +95,100 @@ export default function App() {
           ) : (
             <motion.div
               key="dashboard"
-              initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
               transition={{ duration: 0.3 }}
               className="max-w-7xl mx-auto px-6 py-8"
             >
-              {/* Dashboard Header */}
-              <div className="flex items-center justify-between mb-6">
+              <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
                 <div>
                   <h1 className="text-2xl font-bold text-[#0F2942]">Executive CRM & AI Dashboard</h1>
-                  <p className="text-slate-500 text-sm mt-0.5">Real-time lead intelligence for Aetheris Biopharma sales leadership</p>
+                  <p className="text-slate-500 text-sm mt-0.5">
+                    Real-time lead intelligence, rep alerts, and policy-gated AI copilot
+                  </p>
                 </div>
-                <div className="flex items-center gap-2 text-xs text-emerald-600 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
-                  <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse" />
-                  Live · {leads.length} leads in queue
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-xs font-semibold px-3 py-1.5 rounded-full border ${
+                      health.aiProvider === 'gemini'
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    AI: {health.aiProvider === 'gemini' ? 'Gemini' : 'Offline Mode'}
+                  </span>
+                  <div className="flex items-center gap-2 text-xs text-emerald-600 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
+                    <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse" />
+                    {health.backendOnline ? 'SQLite Live' : 'Local Preview'} · {leads.length} leads
+                  </div>
                 </div>
               </div>
 
-              {/* KPI Cards */}
-              <KPICards leads={leads} />
+              <KPICards leads={leads} unreadAlerts={unreadCount} />
 
-              {/* Lead Queue */}
+              {/* In-App Rep Notification Alerts */}
+              <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-5 mb-6">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <BellRinging size={18} className="text-sky-600" weight="duotone" />
+                    <h2 className="text-sm font-bold text-[#0F2942]">
+                      Rep Assignment Notifications ({unreadCount} unread)
+                    </h2>
+                  </div>
+                </div>
+                {notifications.length === 0 ? (
+                  <p className="text-xs text-slate-400">
+                    No notifications yet. Approve a pending lead assignment below to trigger an idempotent rep alert.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {notifications.map((n) => (
+                      <div
+                        key={n.id}
+                        className={`flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border text-xs ${
+                          n.isRead
+                            ? 'bg-slate-50 border-slate-100 text-slate-500'
+                            : 'bg-sky-50 border-sky-200 text-slate-800'
+                        }`}
+                      >
+                        <div>
+                          <span className="font-bold">{n.repName || n.repId}: </span>
+                          <span>{n.message}</span>
+                        </div>
+                        {!n.isRead && (
+                          <button
+                            onClick={() => handleMarkRead(n.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-sky-200 text-sky-700 rounded-lg font-medium hover:bg-sky-100"
+                          >
+                            <Check size={12} />
+                            Mark Read
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="mb-2">
                 <h2 className="text-base font-bold text-slate-800 mb-1">Priority Lead Queue</h2>
-                <p className="text-slate-400 text-xs mb-4">Sorted by AI Priority Score (highest first). Click Copilot for full AI analysis.</p>
-                <LeadQueueTable leads={leads} onUpdateLead={handleUpdateLead} />
+                <p className="text-slate-400 text-xs mb-4">
+                  Sorted by AI Priority Score. Approve assignments to notify reps, or open Copilot for brief & policy gate.
+                </p>
+                <LeadQueueTable
+                  leads={leads}
+                  reps={reps}
+                  onApproveLead={handleApproveLead}
+                  onRefresh={loadBackendData}
+                />
               </div>
 
-              {/* Analytics */}
               <div className="mt-8">
                 <h2 className="text-base font-bold text-slate-800 mb-1">Analytics & Rep Workload</h2>
-                <p className="text-slate-400 text-xs">Territory performance, conversion funnel, and rep capacity.</p>
+                <p className="text-slate-400 text-xs">
+                  Territory performance, conversion funnel, and rep capacity.
+                </p>
                 <AnalyticsSection leads={leads} />
               </div>
             </motion.div>

@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { useInView } from 'motion/react';
 
-export default function AnimatedCounter({ to, suffix = '', duration = 1600, format = true }) {
+export default function AnimatedCounter({ to, suffix = '', duration = 1200, format = true }) {
   const ref = useRef(null);
-  const inView = useInView(ref, { once: true, margin: '-60px' });
+  const inView = useInView(ref, { once: true, margin: '0px' });
   const [display, setDisplay] = useState(0);
   const startTime = useRef(null);
   const raf = useRef(null);
 
   useEffect(() => {
     if (!inView) return;
+    if (to === 0) {
+      setDisplay(0);
+      return;
+    }
     startTime.current = null;
     const animate = (ts) => {
       if (!startTime.current) startTime.current = ts;

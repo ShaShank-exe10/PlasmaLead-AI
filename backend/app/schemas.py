@@ -1,0 +1,98 @@
+from typing import Dict, List, Literal, Optional
+from pydantic import BaseModel, Field
+
+
+class LeadCreate(BaseModel):
+    orgName: str = Field(..., min_length=2, max_length=200)
+    orgType: str = Field(..., min_length=2, max_length=80)
+    therapeuticArea: str = Field(..., min_length=2, max_length=80)
+    productInterest: Optional[str] = Field(default="", max_length=120)
+    orderPotential: str = Field(..., min_length=2, max_length=80)
+    intent: str = Field(..., min_length=2, max_length=80)
+    territory: str = Field(..., min_length=2, max_length=80)
+    email: str = Field(..., min_length=3, max_length=160)
+    phone: Optional[str] = Field(default="", max_length=40)
+    consent: bool = False
+    followUpDate: Optional[str] = None
+    allowDuplicate: bool = False
+
+
+class LeadUpdate(BaseModel):
+    status: Optional[str] = None
+    consent: Optional[bool] = None
+    followUpDate: Optional[str] = None
+    productInterest: Optional[str] = None
+
+
+class LeadOut(BaseModel):
+    id: str
+    orgName: str
+    orgType: str
+    therapeuticArea: str
+    productInterest: str
+    orderPotential: str
+    intent: str
+    territory: str
+    email: str
+    phone: str
+    aiScore: int
+    assignedRepId: Optional[str]
+    status: str
+    approvalStatus: str
+    aiReason: str
+    submittedAt: str
+    followUpDate: Optional[str]
+    lastActivityAt: str
+    consent: bool
+    scoreBreakdown: Dict[str, int]
+    isDue: bool = False
+    isOverdue: bool = False
+    stalledReason: Optional[str] = None
+
+
+class ExtractRequest(BaseModel):
+    text: str = Field(..., min_length=5, max_length=4000)
+
+
+class ExtractionDraft(BaseModel):
+    orgName: Optional[str] = None
+    orgType: Optional[str] = None
+    territory: Optional[str] = None
+    therapeuticArea: Optional[str] = None
+    productInterest: Optional[str] = None
+    intent: Optional[str] = None
+    supportingText: Dict[str, str] = Field(default_factory=dict)
+    provider: Literal["gemini", "offline"]
+    fallbackReason: Optional[str] = None
+
+
+class LeadBriefResponse(BaseModel):
+    leadId: str
+    summary: str
+    supportingFacts: List[str]
+    nextBestAction: str
+    emailDraft: Optional[str] = None
+    contactAllowed: bool
+    allowedChannels: List[str]
+    allowedInternalActions: List[str]
+    policyReason: str
+    provider: Literal["gemini", "offline"]
+    fallbackReason: Optional[str] = None
+
+
+class InteractionCreate(BaseModel):
+    channel: str = Field(..., min_length=2, max_length=60)
+    notes: str = Field(..., min_length=2, max_length=1000)
+    approved: bool = True
+
+
+class NotificationOut(BaseModel):
+    id: str
+    repId: str
+    repName: Optional[str] = None
+    leadId: str
+    orgName: Optional[str] = None
+    eventType: str
+    message: str
+    isRead: bool
+    createdAt: str

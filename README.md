@@ -1,60 +1,93 @@
-# PharmaLead AI - AI-Powered Lead Qualification, Intelligent Assignment and Opportunity Acceleration for the Life Sciences & Pharmaceutical Industry
+# PharmaLead AI — Aetheris Biopharma
 
-PharmaLead AI is an AI-powered platform designed to streamline lead qualification, intelligent territory/rep assignment, and opportunity acceleration for life sciences and pharmaceutical commercial teams.
+AI-powered B2B lead qualification, intelligent territory assignment, policy-gated copilot briefs, and opportunity acceleration for the Life Sciences & Pharmaceutical industry.
+
+> **Demo Note:** All pre-seeded organizations, contacts, and inquiry records are **synthetic B2B demo data** only. No real patient or personal data is used.
 
 ## Tech Stack
 
-- **Frontend:** React, Tailwind CSS, Motion, Recharts, Phosphor Icons, Lenis
-- **Backend:** Python, FastAPI
-- **Database:** SQLite
-- **Local AI / LLM:** Ollama
+- **Frontend:** React, Vite, Tailwind CSS v4, Motion (`motion/react`), Lenis, Recharts, Phosphor Icons
+- **Backend:** Python 3.12, FastAPI, Uvicorn, SQLite (`sqlite3`), Pydantic v2
+- **AI Integration:** Offline deterministic engine by default (`AI_PROVIDER=offline`), with optional server-side Google Gemini via `google-genai` SDK
 
-## Local Setup Instructions
+---
 
-### Prerequisites
+## Quick Start
 
-- [Node.js](https://nodejs.org/) (v18+ recommended) & npm
-- [Python](https://www.python.org/) (v3.10+ recommended)
-- [Ollama](https://ollama.com/) installed and running locally
+### 1. Environment Configuration (Offline Mode Default)
 
-### 1. Clone the Repository
+Copy `.env.example` to `backend/.env` (or `.env` in the repo root). **Never commit `.env` files.**
 
-```bash
-git clone https://github.com/<your-username>/PharmaLead-AI.git
-cd PharmaLead-AI
+```env
+AI_PROVIDER=offline
+GEMINI_API_KEY=
+GEMINI_MODEL=
+GEMINI_TIMEOUT_SECONDS=15
+DATABASE_PATH=backend/pharmalead.db
+STALLED_DAYS_THRESHOLD=7
 ```
 
-### 2. Frontend Setup
+- **Offline mode** works out of the box with zero API keys.
+- **Optional Gemini mode:** Set `AI_PROVIDER=gemini`, provide a server-side `GEMINI_API_KEY`, and optionally set `GEMINI_MODEL` (defaults to `gemini-2.5-flash`).
+
+### 2. Backend Setup (FastAPI + SQLite)
+
+#### Windows (PowerShell)
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+```
+
+#### macOS / Linux
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+```
+
+### 3. Frontend Setup (React + Vite)
+
+In a second terminal:
 
 ```bash
+cd frontend
 npm install
 npm run dev
 ```
 
-### 3. Backend Setup (FastAPI + SQLite)
+Open **[http://localhost:5173](http://localhost:5173)**.
 
-```bash
-python -m venv .venv
+---
 
-# Windows
-.venv\Scripts\activate
+## Running Tests
 
-# macOS / Linux
-source .venv/bin/activate
-
-pip install -r requirements.txt
-uvicorn main:app --reload
+### Backend Tests (Offline + Mocked Gemini, no API key required)
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m pytest -v
 ```
 
-### 4. Local LLM Setup (Ollama)
-
-Ensure Ollama is running and pull your preferred model (e.g., `llama3`):
-
+### Frontend Production Build Check
 ```bash
-ollama serve
-ollama pull llama3
+cd frontend
+npm run build
 ```
 
-### 5. Environment Configuration
+---
 
-Create a `.env` file in the project root (never commit this file) with your local configuration values as needed.
+## Troubleshooting
+
+- **Windows `python` opens Microsoft Store:** Disable the `python.exe` App Execution Alias in Windows Settings or invoke your installed Python path directly (e.g. `%LOCALAPPDATA%\Programs\Python\Python312\python.exe`).
+- **Frontend shows `Local Preview` instead of `SQLite Live`:** Ensure the FastAPI backend is running on `http://127.0.0.1:8000` (`uvicorn app.main:app --reload --port 8000`).
+- **Gemini falls back to `Offline`:** Check `AI_PROVIDER=gemini`, ensure `GEMINI_API_KEY` is valid in `backend/.env`, and verify network connectivity. All malformed responses, timeouts, and quota errors safely fall back to the offline engine.
+
+---
+
+## Documentation
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full system architecture, SQLite schema, AI input/output boundaries, human-in-the-loop approvals, and API reference.

@@ -1,0 +1,42 @@
+const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
+
+async function request(path, options = {}) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error(
+      typeof data?.detail === 'string'
+        ? data.detail
+        : data?.detail?.message || `Request failed (${res.status})`
+    );
+    err.status = res.status;
+    err.detail = data?.detail;
+    throw err;
+  }
+  return data;
+}
+
+export const api = {
+  health: () => request('/health'),
+  getReps: () => request('/reps'),
+  getLeads: () => request('/leads'),
+  createLead: (payload) =>
+    request('/leads', { method: 'POST', body: JSON.stringify(payload) }),
+  approveLead: (id) =>
+    request(`/leads/${id}/approve`, { method: 'POST' }),
+  updateLead: (id, payload) =>
+    request(`/leads/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  getNotifications: () => request('/notifications'),
+  markNotificationRead: (id) =>
+    request(`/notifications/${id}/read`, { method: 'POST' }),
+  extractLead: (text) =>
+    request('/ai/extract', { method: 'POST', body: JSON.stringify({ text }) }),
+  getLeadBrief: (id) =>
+    request(`/leads/${id}/brief`, { method: 'POST' }),
+  recordInteraction: (id, payload) =>
+    request(`/leads/${id}/interactions`, { method: 'POST', body: JSON.stringify(payload) }),
+  getAnalytics: () => request('/analytics'),
+};
