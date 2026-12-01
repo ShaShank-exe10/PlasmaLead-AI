@@ -231,7 +231,7 @@ export default function ExecutiveLogin({ backendOnline, demoLoginEnabled = false
           </button>
 
           {/* Quick Demo Login: only shown when demo login is enabled on the backend and not in production */}
-          {!IS_PRODUCTION && demoLoginEnabled && (
+          {demoLoginEnabled && (
             <button
               type="button"
               disabled={loading}
