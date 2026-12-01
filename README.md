@@ -10,7 +10,7 @@ An explainable, compliance-aware B2B pharmaceutical lead qualification, conversi
 
 - **Frontend:** React 19, Vite 8, Tailwind CSS v4, Motion (`motion/react`), Lenis, Recharts, `@svg-maps/india`, Phosphor Icons
 - **Backend:** Python 3.12, FastAPI, Uvicorn, **Neon PostgreSQL (`psycopg` v3)** primary with selectable **SQLite (`sqlite3`)** local backup, Pydantic v2, `httpx`, `google-genai`
-- **AI Integration:** OpenRouter Free (`openrouter/free`) primary with TTL caching, throttling, and automatic 3-tier fallback (`OpenRouter Free → Ollama → Deterministic Offline Engine`). Also supports `openai` and `gemini`.
+- **AI Integration:** OpenRouter Free (`openrouter/free`) primary with TTL caching, throttling, and automatic 3-tier fallback (`OpenRouter Free → Ollama → Deterministic Offline Engine`). Also supports `openai` and `gemini`.Antigravity was used during development.
 
 ---
 
